@@ -140,7 +140,10 @@ internal fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Un
                             tint = if (repeatOne || repeatAll) colors.primary else colors.onSurfaceVariant)
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
                     if (!track.isEpisode) FilterChip(false, { navigate("lyrics") }, { Text("Lyrics") },
                         leadingIcon = { Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp)) })
                     FilterChip(false, { navigate("queue") }, { Text("Queue") },
