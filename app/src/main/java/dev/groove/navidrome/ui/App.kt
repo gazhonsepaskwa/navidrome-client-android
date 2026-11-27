@@ -271,7 +271,7 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                     val id = route.substringAfter('/', "")
                     when (displayed.type) {
                         "album" -> AlbumScreen(model, api, id, back, navigate, more, downloads)
-                        "artist" -> ArtistScreen(model, api, id, back, navigate)
+                        "artist" -> ArtistScreen(model, api, id, back, navigate, more)
                         "playlist" -> PlaylistScreen(model, api, id, back, { trackMenu = it }, downloads)
                         "albums" -> AlbumBrowser(model, api, id, back, navigate)
                         "genre" -> AlbumBrowser(model, api, "byGenre", back, navigate, genre = id)

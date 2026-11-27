@@ -165,8 +165,6 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
     fun playGenre(genre: String) = playSelection("No tracks in this genre.") { randomSongs(genre) }
 
-    fun playArtist(id: String) = playSelection("No tracks for this artist.") { artistMix(id) }
-
     fun playRadio(seed: Track) = playSelection("No related tracks are available.") {
         val related = radio(seed, emptySet())
         if (related.isEmpty()) emptyList() else listOf(seed) + related

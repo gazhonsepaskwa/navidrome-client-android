@@ -14,13 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -32,9 +27,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -52,7 +45,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -61,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,46 +113,6 @@ internal fun LibraryMixScreen(model: GrooveModel, api: Subsonic, back: () -> Uni
                             onPlayNext = { model.enqueue(listOf(track), next = true) })
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun ArtistScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit, navigate: (String) -> Unit) {
-    val stars by model.stars.collectAsStateWithLifecycle()
-    var refresh by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Artist", back) {
-            IconButton({ refresh++ }) { Icon(Icons.Rounded.Refresh, "Refresh artist updates") }
-        }
-        RemoteContent(api, BrowseKeys.artist(id), load = { api.artist(id) }) { (artist, albums) ->
-            val starred = stars["artistId:$id"] ?: artist.starred
-            LazyVerticalGrid(GridCells.Adaptive(135.dp), contentPadding = PaddingValues(ScreenSide),
-                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                        Cover(artist.cover, Modifier.size(145.dp), 480, CircleShape, Icons.Rounded.Person)
-                        Text(artist.name, style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
-                        if (albums.isNotEmpty()) Button({ model.playArtist(id) }) {
-                            Icon(Icons.Rounded.Shuffle, null, Modifier.padding(end = 6.dp))
-                            Text("Play artist mix")
-                        }
-                        TextButton({ model.favorite("artistId", id, !starred) }) {
-                            Icon(if (starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null)
-                            Text(if (starred) " Starred" else " Star artist")
-                        }
-                    }
-                }
-                item(key = "artist-updates", span = { GridItemSpan(maxLineSpan) }) {
-                    ArtistUpdatesPanel(model, api, artist, refresh)
-                }
-                item(span = { GridItemSpan(maxLineSpan) }) { Text("Albums in your library", style = MaterialTheme.typography.titleLarge) }
-                items(albums.distinctBy(Album::id), key = Album::id) { album ->
-                    AlbumTile(album) { navigate("album/${album.id}") }
-                }
-                if (albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { StateMessage("No albums for this artist") }
             }
         }
     }

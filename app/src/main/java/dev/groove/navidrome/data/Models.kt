@@ -101,6 +101,7 @@ data class AudioFormat(
 data class Album(
     val id: String, val title: String, val artist: String, val cover: String?, val year: Int, val starred: Boolean,
     val playCount: Long? = null, val played: String? = null,
+    val songCount: Int? = null, val genre: String? = null, val isSingle: Boolean = false,
 ) {
     companion object {
         fun from(value: JSONObject) = Album(
@@ -112,6 +113,11 @@ data class Album(
             value.text("starred") != null,
             value.optLong("playCount", -1L).takeIf { it >= 0L },
             value.text("played"),
+            songCount = value.optInt("songCount", -1).takeIf { it >= 0 },
+            genre = value.text("genre") ?: value.optJSONArray("genres")?.optJSONObject(0)?.text("name"),
+            isSingle = value.optJSONArray("releaseTypes")?.let { types ->
+                (0 until types.length()).any { types.optString(it).equals("single", ignoreCase = true) }
+            } ?: false,
         )
     }
 }

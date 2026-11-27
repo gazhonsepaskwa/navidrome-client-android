@@ -2,6 +2,7 @@ package dev.groove.navidrome.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -70,10 +71,25 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
     internal suspend fun libraryMix(cached: List<Track>?): List<Track> =
         cached?.takeIf { it.isNotEmpty() } ?: randomSongs()
 
-    suspend fun artistMix(id: String): List<Track> = coroutineScope {
-        val albums = artist(id).albums.shuffled().take(6)
-        albums.map { album -> async { album(album.id).tracks.shuffled().take(12) } }
-            .flatMap { it.await() }.distinctBy(Track::id).shuffled().take(30)
+    internal suspend fun artistSongs(albums: List<Album>, limit: Int = Int.MAX_VALUE): List<Track> {
+        val songs = LinkedHashMap<String, Track>()
+        for (batch in albums.chunked(4)) {
+            val collections = coroutineScope {
+                batch.map { release -> async {
+                    val cached = server.browseCache.entry(BrowseKeys.album(release.id))
+                    cached.update { previous ->
+                        previous?.takeIf { release.songCount == null || it.tracks.size == release.songCount }
+                            ?: album(release.id)
+                    }
+                    checkNotNull(cached.value.value)
+                } }.awaitAll()
+            }
+            for (song in collections.flatMap { it.tracks }) {
+                if (song.hasAudio) songs.putIfAbsent(song.id, song)
+                if (songs.size >= limit) return songs.values.toList()
+            }
+        }
+        return songs.values.toList()
     }
 
     suspend fun radio(seed: Track, excluded: Set<String>): List<Track> {

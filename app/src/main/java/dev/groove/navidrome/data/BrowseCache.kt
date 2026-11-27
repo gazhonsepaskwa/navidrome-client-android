@@ -44,6 +44,8 @@ internal object BrowseKeys {
     fun shelf(order: String) = BrowseKey<List<Album>>("album-shelf", listOf(order))
     fun album(id: String) = BrowseKey<Collection<Album>>("album", listOf(id))
     fun artist(id: String) = BrowseKey<ArtistPage>("artist", listOf(id))
+    fun artistSongs(id: String, albums: List<Album>, limit: Int) =
+        BrowseKey<List<Track>>("artist-songs", listOf(id, albums.map { it.id to it.songCount }, limit))
     fun playlist(id: String) = BrowseKey<Collection<Playlist>>("playlist", listOf(id))
     fun song(id: String) = BrowseKey<Track>("song", listOf(id))
     fun search(term: String, limit: Int) = BrowseKey<SearchResults>("search", listOf(term, limit))
