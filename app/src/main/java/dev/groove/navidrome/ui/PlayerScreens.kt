@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -46,6 +48,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +56,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -64,8 +68,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +96,7 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
     var showSpeed by remember { mutableStateOf(false) }
     var showPitch by remember { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showLyricsOptions by remember(track?.id) { mutableStateOf(false) }
     val lyricsVisible = showLyrics && track?.isEpisode == false
     BackHandler(lyricsVisible) { showLyrics = false }
     val colors = MaterialTheme.colorScheme
@@ -101,7 +110,9 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
         else Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = ScreenSide, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(17.dp)) {
-                NowPlayingArtwork(model, api, track, playback, lyricsVisible)
+                NowPlayingArtwork(model, api, track, playback, lyricsVisible, showLyricsOptions) {
+                    showLyricsOptions = false
+                }
                 val stars by model.stars.collectAsStateWithLifecycle()
                 val starred = stars["id:${track.id}"] ?: track.starred
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -148,8 +159,10 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
                 Column {
                     val centeredChips = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = centeredChips) {
-                        if (!track.isEpisode) FilterChip(lyricsVisible, { showLyrics = !showLyrics }, { Text("Lyrics") },
-                            leadingIcon = { Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp)) })
+                        if (!track.isEpisode) LyricsChip(lyricsVisible, { showLyrics = !showLyrics }) {
+                            showLyrics = true
+                            showLyricsOptions = true
+                        }
                         FilterChip(false, { navigate("queue") }, { Text("Queue") },
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(18.dp)) })
                         FilterChip(timer != SleepTimer.Off, { showTimer = true }, { Text("Sleep") },
@@ -183,7 +196,34 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
 }
 
 @Composable
-private fun NowPlayingArtwork(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, lyrics: Boolean) {
+private fun LyricsChip(active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = FilterChipDefaults.shape
+    Surface(
+        modifier = Modifier.minimumInteractiveComponentSize().clip(shape)
+            .combinedClickable(
+                role = Role.Checkbox,
+                onLongClickLabel = "Lyrics options",
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+            .semantics { selected = active },
+        shape = shape,
+        color = if (active) colors.secondaryContainer else Color.Transparent,
+        contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        border = FilterChipDefaults.filterChipBorder(enabled = true, selected = active),
+    ) {
+        Row(Modifier.heightIn(min = FilterChipDefaults.Height).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp))
+            Text("Lyrics", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingArtwork(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, lyrics: Boolean,
+    showLyricsOptions: Boolean, dismissLyricsOptions: () -> Unit) {
     val ink = LocalInk.current
     AnimatedContent(
         targetState = lyrics,
@@ -195,7 +235,7 @@ private fun NowPlayingArtwork(model: GrooveModel, api: Subsonic, track: Track, p
         },
         label = "Cover and lyrics",
     ) { showLyrics ->
-        if (showLyrics) LyricsPanel(model, api, track, playback)
+        if (showLyrics) LyricsPanel(model, api, track, playback, showLyricsOptions && lyrics, dismissLyricsOptions)
         else Cover(track.cover, Modifier.fillMaxSize(), 900, RoundedCornerShape(22.dp))
     }
 }

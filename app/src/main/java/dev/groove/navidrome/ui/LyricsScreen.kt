@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -103,16 +102,16 @@ internal fun LyricsScreen(model: GrooveModel, api: Subsonic, playback: Playback,
 }
 
 @Composable
-internal fun LyricsPanel(model: GrooveModel, api: Subsonic, track: Track, playback: Playback) {
-    val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxSize(), shape = RoundedCornerShape(22.dp), color = colors.surfaceContainer,
-        border = if (LocalInk.current) BorderStroke(1.dp, colors.outline) else null) {
-        Column(Modifier.fillMaxSize()) { LyricsContent(model, api, track, playback, back = null) }
+internal fun LyricsPanel(model: GrooveModel, api: Subsonic, track: Track, playback: Playback,
+    showOptions: Boolean, dismissOptions: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        LyricsContent(model, api, track, playback, back = null, showOptions, dismissOptions)
     }
 }
 
 @Composable
-private fun LyricsContent(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, back: (() -> Unit)?) {
+private fun LyricsContent(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, back: (() -> Unit)?,
+    showOptions: Boolean = false, dismissOptions: () -> Unit = {}) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var exportingTrack by rememberSaveable(api.server.key) { mutableStateOf<String?>(null) }
@@ -135,7 +134,7 @@ private fun LyricsContent(model: GrooveModel, api: Subsonic, track: Track, playb
     }
 
     key(api.server.key, track.id) {
-        TrackLyrics(model, api, track, playback, back) { filename ->
+        TrackLyrics(model, api, track, playback, back, showOptions, dismissOptions) { filename ->
             exportingTrack = track.id
             try {
                 filePicker.launch(filename)
@@ -149,6 +148,7 @@ private fun LyricsContent(model: GrooveModel, api: Subsonic, track: Track, playb
 
 @Composable
 private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, back: (() -> Unit)?,
+    showOptions: Boolean, dismissOptions: () -> Unit,
     export: (String) -> Unit) {
     val store = model.graph.lyricsStore
     val (initial, retry) = loadRemote(api, BrowseKeys.lyrics(track), load = {
@@ -205,45 +205,52 @@ private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playbac
         paste = true
     }
 
-    val actions: @Composable () -> Unit = {
-        if (lyrics != null) Box {
-            IconButton({ options = true }, enabled = busy == null) {
-                Icon(Icons.Rounded.MoreVert, "Lyrics options")
-            }
-            DropdownMenu(options, { options = false }) {
-                if (!lyrics.synced || lyrics.estimated) DropdownMenuItem({ Text("Search lyrics") }, {
-                    options = false
-                    searchLyrics()
-                })
-                DropdownMenuItem({ Text("Paste lyrics") }, {
-                    options = false
-                    openPaste()
-                })
-                if (!lyrics.synced && duration > 0) DropdownMenuItem({ Text("Estimate timing") }, {
-                    options = false
-                    work("Estimating timing…") { save(estimateLyrics(lyrics, duration)) }
-                })
-                if (lyrics.estimated) DropdownMenuItem({ Text("Remove estimates") }, {
-                    options = false
-                    work("Saving lyrics…") { save(Lyrics(lyrics.lines.map { it.copy(startMs = null) }, synced = false)) }
-                })
-                DropdownMenuItem({ Text("Save for Navidrome") }, {
-                    options = false
-                    exportHelp = true
-                })
-            }
+    val menuItems: @Composable (() -> Unit) -> Unit = { dismiss ->
+        val enabled = busy == null
+        if (lyrics?.synced != true || lyrics.estimated) DropdownMenuItem({ Text("Search lyrics") }, {
+            dismiss()
+            searchLyrics()
+        }, enabled = enabled)
+        DropdownMenuItem({ Text("Paste lyrics") }, {
+            dismiss()
+            openPaste()
+        }, enabled = enabled)
+        if (lyrics != null) {
+            if (!lyrics.synced && duration > 0) DropdownMenuItem({ Text("Estimate timing") }, {
+                dismiss()
+                work("Estimating timing…") { save(estimateLyrics(lyrics, duration)) }
+            }, enabled = enabled)
+            if (lyrics.estimated) DropdownMenuItem({ Text("Remove estimates") }, {
+                dismiss()
+                work("Saving lyrics…") { save(Lyrics(lyrics.lines.map { it.copy(startMs = null) }, synced = false)) }
+            }, enabled = enabled)
+            DropdownMenuItem({ Text("Save for Navidrome") }, {
+                dismiss()
+                exportHelp = true
+            }, enabled = enabled)
         }
     }
     if (back != null) {
-        ScreenHeader("Lyrics", back) { actions() }
-        LyricsTrackCard(track, lyrics?.estimated == true)
-    } else if (lyrics != null) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (lyrics.estimated) Text("Estimated timing", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium)
-            Spacer(Modifier.weight(1f))
-            actions()
+        ScreenHeader("Lyrics", back) {
+            if (lyrics != null) Box {
+                IconButton({ options = true }, enabled = busy == null) {
+                    Icon(Icons.Rounded.MoreVert, "Lyrics options")
+                }
+                DropdownMenu(options, { options = false }) { menuItems { options = false } }
+            }
         }
+        LyricsTrackCard(track, lyrics?.estimated == true)
+    } else if (lyrics?.estimated == true) {
+        Text("Estimated timing", Modifier.padding(horizontal = ScreenSide, vertical = 6.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+    }
+    if (showOptions) {
+        AlertDialog(
+            onDismissRequest = dismissOptions,
+            title = { Text("Lyrics options") },
+            text = { Column { menuItems(dismissOptions) } },
+            confirmButton = { TextButton(dismissOptions) { Text("Close") } },
+        )
     }
     if (lyrics != null) {
         (busy ?: notice)?.let { message ->
