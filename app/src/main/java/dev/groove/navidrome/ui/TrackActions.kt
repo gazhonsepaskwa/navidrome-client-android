@@ -83,7 +83,7 @@ fun TrackActions(model: GrooveModel, selection: TrackMenu, close: () -> Unit, na
                 }
                 item { MenuAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); addToPlaylist(track) } }
             }
-            if (track.youtubeAudioId == null || downloaded) item {
+            if (track.canDownload || downloaded) item {
                 if (downloaded) MenuAction(Icons.Rounded.Delete, "Remove download") { close(); model.removeOffline(track) }
                 else MenuAction(Icons.Rounded.Download, "Download") { close(); download(track) }
             }

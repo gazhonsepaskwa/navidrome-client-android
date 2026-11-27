@@ -335,7 +335,7 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
     fun saveOffline(tracks: List<Track>) {
         val activeServer = server.value ?: return
-        val downloadable = tracks.filter { it.youtubeAudioId == null }
+        val downloadable = tracks.filter(Track::canDownload)
         if (downloadable.isEmpty()) return
         try {
             graph.offline.add(activeServer, downloadable)

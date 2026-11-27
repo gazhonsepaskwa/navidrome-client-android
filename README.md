@@ -27,7 +27,7 @@ Navidrome syncs favorites, ratings, playlists, play counts, music queues and the
 Use JDK 17 or later, the Android SDK Platform 36 and Platform Tools, and an internet connection for Gradle and Maven dependencies. Android Studio can set up the SDK and import this folder as a Gradle project. For a command-line build, set `JAVA_HOME` and `ANDROID_HOME`.
 
 ```sh
-./gradlew :app:assembleDebug :app:lintDebug
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 adb devices
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```

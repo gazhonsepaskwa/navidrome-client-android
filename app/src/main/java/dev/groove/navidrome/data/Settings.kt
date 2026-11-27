@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl
@@ -19,6 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 class Server private constructor(val url: HttpUrl, val user: String, val password: String) {
     val key = digest("SHA-256", "$url\n$user").take(32)
     internal val browseCache = BrowseCache()
+    internal val podcastShows = CachedBrowseResult<List<PodcastShow>>()
     @Volatile internal var queueByIndex = true
 
     companion object {
@@ -87,22 +89,30 @@ class Settings(context: Context) {
             put("password", server.password)
         }.toString().toByteArray()
         val encrypted = cipher.doFinal(plain)
-        credentials.edit().putString("nonce", encode(cipher.iv)).putString("payload", encode(encrypted)).apply()
+        credentials.edit {
+            putString("nonce", encode(cipher.iv))
+            putString("payload", encode(encrypted))
+        }
         _server.value = server
     }
 
     fun disconnect() {
-        credentials.edit().clear().apply()
+        credentials.edit { clear() }
         _server.value = null
     }
 
     fun update(value: Preferences) {
-        prefs.edit().putString("theme", value.theme.name).putString("quality", value.quality.name)
-            .putBoolean("wifi", value.wifiOnly).putBoolean("scrobble", value.scrobble)
-            .putBoolean("autoplay", value.autoplay).putFloat("speed", value.speed)
-            .putInt("pitchSemitones", value.pitchSemitones)
-            .putBoolean("podcastNotifications", value.podcastNotifications)
-            .putString("youtubeAudioResolver", value.youtubeAudioResolver).apply()
+        prefs.edit {
+            putString("theme", value.theme.name)
+            putString("quality", value.quality.name)
+            putBoolean("wifi", value.wifiOnly)
+            putBoolean("scrobble", value.scrobble)
+            putBoolean("autoplay", value.autoplay)
+            putFloat("speed", value.speed)
+            putInt("pitchSemitones", value.pitchSemitones)
+            putBoolean("podcastNotifications", value.podcastNotifications)
+            putString("youtubeAudioResolver", value.youtubeAudioResolver)
+        }
         _preferences.value = value
     }
 

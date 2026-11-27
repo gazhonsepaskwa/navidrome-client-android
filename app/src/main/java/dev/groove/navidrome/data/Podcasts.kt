@@ -2,6 +2,7 @@ package dev.groove.navidrome.data
 
 import android.content.Context
 import android.util.Xml
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -20,15 +21,12 @@ import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
-import java.text.Normalizer
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 
 private const val RSS_ART = "rss-art:"
 private const val MAX_FEED_BYTES = 5_000_000L
-private val subscriptionsKey = BrowseKey<List<PodcastShow>>("rss-subscriptions")
-private val titleSeparators = Regex("[^\\p{L}\\p{M}\\p{N}]+")
 
 internal fun isPodcastLabel(name: String) =
     name.trim().equals("podcast", ignoreCase = true) || name.trim().equals("podcasts", ignoreCase = true)
@@ -88,10 +86,10 @@ class PodcastStore(
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
     val positionRevision = _positionRevision.asStateFlow()
 
-    fun shows(server: Server) = server.browseCache.entry(subscriptionsKey).value
+    fun shows(server: Server) = server.podcastShows.value
 
     suspend fun loadShows(server: Server) {
-        server.browseCache.entry(subscriptionsKey).update { it ?: readShows(server) }
+        server.podcastShows.update { it ?: readShows(server) }
     }
 
     private suspend fun readShows(server: Server) = withContext(Dispatchers.IO) {
@@ -103,9 +101,12 @@ class PodcastStore(
     }
 
     suspend fun follow(server: Server, address: String): PodcastShow {
-        val show = fetchRss(address)
-        save(server, show)
-        return show
+        val url = requireFeedUrl(address)
+        return refreshLock(server, digest("SHA-256", url.toString())).withLock {
+            val show = fetchRss(url)
+            save(server, show, reportNew = true)
+            show
+        }
     }
 
     suspend fun followYouTube(server: Server, address: String, apiKey: String, audioFeed: String): PodcastShow {
@@ -144,9 +145,9 @@ class PodcastStore(
     private fun refreshLock(server: Server, showId: String) = refreshLocks.getOrPut(key(server, showId)) { Mutex() }
 
     suspend fun unfollow(server: Server, show: PodcastShow) {
-        server.browseCache.entry(subscriptionsKey).update { previous ->
+        server.podcastShows.update { previous ->
             val shows = previous ?: readShows(server)
-            subscriptions.edit().remove(key(server, show.id)).apply()
+            subscriptions.edit { remove(key(server, show.id)) }
             shows.filterNot { it.id == show.id }
         }
     }
@@ -155,13 +156,13 @@ class PodcastStore(
 
     fun savePosition(server: Server, track: Track, position: Long) {
         if (!track.isEpisode || position(server, track) == position) return
-        positions.edit().putLong(key(server, track.id), position).apply()
+        positions.edit { putLong(key(server, track.id), position) }
         _positionRevision.update { it + 1 }
     }
 
     private suspend fun save(server: Server, show: PodcastShow, existingOnly: Boolean = false,
         reportNew: Boolean = false) {
-        server.browseCache.entry(subscriptionsKey).update { previous ->
+        server.podcastShows.update { previous ->
             val shows = previous ?: readShows(server)
             val current = shows.firstOrNull { it.id == show.id }
             if (existingOnly && current == null) return@update shows
@@ -176,7 +177,7 @@ class PodcastStore(
             show.episodes.mapTo(seen, Track::id)
             val updated = show.copy(seenEpisodeIds = seen.toList().takeLast(2048))
             if (current == updated) return@update shows
-            subscriptions.edit().putString(key(server, show.id), updated.toJson().toString()).apply()
+            subscriptions.edit { putString(key(server, show.id), updated.toJson().toString()) }
             if (additions.isNotEmpty()) onNewEpisodes(server, show, additions)
             (shows.filterNot { it.id == show.id } + updated).sortedBy { it.title.lowercase() }
         }
@@ -206,40 +207,23 @@ class PodcastStore(
         if (feed == null && previous?.episodes.isNullOrEmpty()) result.getOrThrow()
         val uploads = (result.getOrNull()?.episodes.orEmpty() + previous?.episodes.orEmpty().filter { it.youtubeAudioId != null })
             .distinctBy(Track::id)
-        val aliases = previous?.audioEpisodeAliases.orEmpty().toMutableMap()
-        val legacyEpisodes = sameFeed?.episodes.orEmpty().filter { it.youtubeVideoId != null || it.youtubeAudioId != null }
-        val byEnclosure = legacyEpisodes.groupBy(Track::episodeUrl)
-        val byVideo = legacyEpisodes.groupBy { it.youtubeVideoId ?: it.youtubeAudioId }
-        val assigned = aliases.values.toMutableSet()
-        val rss = feed?.episodes?.map { episode ->
-            val legacy = episode.youtubeReference?.let { byVideo[it]?.singleOrNull() }
-                ?: byEnclosure[episode.episodeUrl]?.singleOrNull()
-            val id = aliases[episode.id] ?: legacy?.id?.takeIf { it != episode.id && assigned.add(it) }
-                ?.also { aliases[episode.id] = it }
-            if (id == null) episode else episode.copy(id = id)
-        } ?: sameFeed?.episodes.orEmpty().filter { it.episodeUrl != null }
-        val equivalents = rss.flatMap { listOfNotNull(it.youtubeReference, it.id.removePrefix("yt-").takeIf(::validYouTubeVideoId)) }.toSet()
-        val rssTitles = rss.groupingBy { podcastTitle(it.title) }.eachCount()
-        val uploadTitles = uploads.groupingBy { podcastTitle(it.title) }.eachCount()
-        val additional = uploads.filterNot { upload ->
-            val title = podcastTitle(upload.title)
-            upload.youtubeAudioId in equivalents || title.isNotEmpty() && rssTitles[title] == 1 && uploadTitles[title] == 1
-        }
+        val rss = feed?.episodes ?: sameFeed?.episodes.orEmpty().filter { it.episodeUrl != null }
+        val merged = mergePodcastEpisodes(rss, uploads, previous, sameFeed != null)
         val title = feed?.title ?: sameFeed?.title ?: result.getOrNull()?.title ?: previous?.title ?: "YouTube channel"
-        PodcastShow(url, title, feed?.cover ?: sameFeed?.cover,
-            (rss + additional).distinctBy(Track::id).sortedByDescending(Track::episodePublishedAt),
+        PodcastShow(url, title, feed?.cover ?: sameFeed?.cover, merged.episodes,
             youtubeChannelId = channel, audioFeed = feed?.url ?: sameFeed?.audioFeed,
-            importedAudioFeed = feed != null || sameFeed?.importedAudioFeed == true, audioEpisodeAliases = aliases,
+            importedAudioFeed = feed != null || sameFeed?.importedAudioFeed == true, audioEpisodeAliases = merged.aliases,
             importedYouTubeUploads = result.isSuccess || previous?.importedYouTubeUploads == true)
     }
 
-    private fun podcastTitle(title: String) = Normalizer.normalize(title, Normalizer.Form.NFKC)
-        .lowercase().replace(titleSeparators, " ").trim()
-
     private fun feedUrl(address: String): HttpUrl? = podcastUrl(address.trim())?.newBuilder()?.fragment(null)?.build()
 
-    private suspend fun fetchRss(address: String): PodcastShow {
-        val url = feedUrl(address) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS podcast feed URL.")
+    private fun requireFeedUrl(address: String) =
+        requireNotNull(feedUrl(address)) { "Enter a valid HTTP or HTTPS podcast feed URL." }
+
+    private suspend fun fetchRss(address: String) = fetchRss(requireFeedUrl(address))
+
+    private suspend fun fetchRss(url: HttpUrl): PodcastShow {
         val (base, bytes) = http.readPodcastFeed(url)
         return withContext(Dispatchers.Default) {
             try {

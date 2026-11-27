@@ -20,13 +20,14 @@ data class Track(
     val format: AudioFormat = AudioFormat(),
     val episodeUrl: String? = null,
     val isEpisode: Boolean = false,
-    val youtubeVideoId: String? = null,
+    val legacyYouTubeVideoId: String? = null,
     val youtubeReference: String? = null,
     val youtubeAudioId: String? = null,
     val episodePublishedAt: Long = 0L,
 ) {
     val hasAudio get() = onNavidrome || episodeUrl != null || youtubeAudioId != null
-    val onNavidrome get() = episodeUrl == null && youtubeVideoId == null && youtubeAudioId == null
+    val onNavidrome get() = episodeUrl == null && legacyYouTubeVideoId == null && youtubeAudioId == null
+    val canDownload get() = hasAudio && youtubeAudioId == null
 
     fun toJson() = JSONObject().apply {
         put("id", id)
@@ -49,7 +50,7 @@ data class Track(
         put("channelCount", format.channels)
         put("episodeUrl", episodeUrl)
         if (isEpisode) put("episode", true)
-        put("youtubeVideoId", youtubeVideoId)
+        put("youtubeVideoId", legacyYouTubeVideoId)
         put("youtubeReference", youtubeReference)
         put("youtubeAudioId", youtubeAudioId)
         if (episodePublishedAt != 0L) put("episodePublishedAt", episodePublishedAt)
@@ -81,7 +82,7 @@ data class Track(
             isEpisode = value.optBoolean("episode") || value.text("episodeUrl") != null || value.text("youtubeAudioId") != null ||
                 value.text("youtubeVideoId")?.let(::validYouTubeVideoId) == true ||
                 value.text("genre")?.let(::isPodcastLabel) == true,
-            youtubeVideoId = value.text("youtubeVideoId")?.takeIf(::validYouTubeVideoId),
+            legacyYouTubeVideoId = value.text("youtubeVideoId")?.takeIf(::validYouTubeVideoId),
             youtubeReference = value.text("youtubeReference")?.takeIf(::validYouTubeVideoId),
             youtubeAudioId = value.text("youtubeAudioId")?.takeIf(::validYouTubeVideoId),
             episodePublishedAt = value.optLong("episodePublishedAt"),

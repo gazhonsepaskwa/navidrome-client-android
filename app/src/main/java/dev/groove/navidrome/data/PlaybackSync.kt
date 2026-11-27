@@ -1,6 +1,7 @@
 package dev.groove.navidrome.data
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -11,6 +12,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.groove.navidrome.groove
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
@@ -20,6 +22,10 @@ internal data class RemotePlayQueue(
 )
 internal data class RemoteBookmark(val id: String, val position: Long, val changedAt: Long, val comment: String?)
 
+private data class QueueUpdate(val ids: List<String>, val index: Int, val position: Long, val changedAt: Long)
+private data class BookmarkUpdate(val id: String, val position: Long, val duration: Long, val changedAt: Long)
+private data class PendingUpdate<T>(val key: String, val raw: String, val value: T)
+
 private const val ACCOUNT = "account"
 
 internal class PlaybackSync(context: Context) {
@@ -27,14 +33,14 @@ internal class PlaybackSync(context: Context) {
     private val work by lazy { WorkManager.getInstance(context) }
     private val client by lazy {
         val device = prefs.getString("device", null) ?: UUID.randomUUID().toString().take(12)
-            .also { prefs.edit().putString("device", it).apply() }
+            .also { prefs.edit { putString("device", it) } }
         "Groove-$device"
     }
 
     fun queuePending(server: Server) = prefs.contains(queueKey(server))
     fun bookmarkPending(server: Server, id: String) = prefs.contains(bookmarkKey(server, id))
     fun knowsQueue(server: Server) = prefs.getBoolean("known:${server.key}", false)
-    fun recordRemoteQueue(server: Server) { prefs.edit().putBoolean("known:${server.key}", true).apply() }
+    fun recordRemoteQueue(server: Server) { prefs.edit { putBoolean("known:${server.key}", true) } }
 
     @Synchronized
     fun writeQueue(server: Server, ids: List<String>, index: Int, position: Long) {
@@ -50,13 +56,13 @@ internal class PlaybackSync(context: Context) {
     }
 
     fun resumePending(server: Server) {
-        if (queuePending(server) || prefs.all.keys.any { it.startsWith(bookmarkPrefix(server)) }) schedule(server)
+        if (pending(server)) schedule(server)
     }
 
     // A running worker drains replacements. A write after it cleared its last item appends a new worker.
     private fun put(server: Server, key: String, value: String) {
         val wasPending = prefs.contains(key)
-        prefs.edit().putString(key, value).apply()
+        prefs.edit { putString(key, value) }
         if (!wasPending) schedule(server)
     }
 
@@ -69,47 +75,61 @@ internal class PlaybackSync(context: Context) {
 
     suspend fun upload(server: Server, api: Subsonic) {
         val queueKey = queueKey(server)
-        val rawQueue = prefs.getString(queueKey, null)
-        if (rawQueue != null) {
-            val local = JSONObject(rawQueue)
-            val ids = local.getJSONArray("ids").let { array -> List(array.length(), array::getString) }
-            val index = local.getInt("index")
-            val position = local.getLong("position")
+        val pending = decodeUpdate(queueKey, prefs.all[queueKey]) { json ->
+            val ids = json.getJSONArray("ids").let { array -> List(array.length(), array::getString) }
+            QueueUpdate(ids, json.getInt("index"), json.getLong("position"), json.getLong("changed"))
+        }
+        if (pending != null) {
+            val local = pending.value
             val remote = api.playQueue()
-            if ((remote.changedBy == client || remote.changedAt <= local.getLong("changed")) &&
-                (ids != remote.tracks.map(Track::id) || index != remote.index || position != remote.position)) {
-                api.savePlayQueue(ids, index, position, client)
+            if ((remote.changedBy == client || remote.changedAt <= local.changedAt) &&
+                (local.ids != remote.tracks.map(Track::id) || local.index != remote.index || local.position != remote.position)) {
+                api.savePlayQueue(local.ids, local.index, local.position, client)
             }
             recordRemoteQueue(server)
-            finish(queueKey, rawQueue)
+            finish(pending.key, pending.raw)
         }
-        val bookmarks = prefs.all.filterKeys { it.startsWith(bookmarkPrefix(server)) }
+        val bookmarks = prefs.all.filterKeys { it.startsWith(bookmarkPrefix(server)) }.mapNotNull { (key, raw) ->
+            decodeUpdate(key, raw) { json ->
+                BookmarkUpdate(json.getString("id"), json.getLong("position"), json.getLong("duration"), json.getLong("changed"))
+            }
+        }
         if (bookmarks.isEmpty()) return
         val remote = api.bookmarks().associateBy(RemoteBookmark::id)
-        for ((key, raw) in bookmarks) {
-            val payload = raw as? String ?: continue
-            val local = JSONObject(payload)
-            val id = local.getString("id")
-            val position = local.getLong("position")
-            val current = remote[id]
-            if ((current == null || current.changedAt <= local.getLong("changed") + 2_000L) &&
-                current?.position != position) {
+        for (bookmark in bookmarks) {
+            val local = bookmark.value
+            val current = remote[local.id]
+            if ((current == null || current.changedAt <= local.changedAt + 2_000L) &&
+                current?.position != local.position) {
                 try {
-                    api.saveBookmark(id, position, local.getLong("duration"), current?.comment)
+                    api.saveBookmark(local.id, local.position, local.duration, current?.comment)
                 } catch (failure: ServerException) {
                     if (failure.code != 70) throw failure
                 }
             }
-            finish(key, payload)
+            finish(bookmark.key, bookmark.raw)
         }
+    }
+
+    private fun <T> decodeUpdate(key: String, raw: Any?, decode: (JSONObject) -> T): PendingUpdate<T>? {
+        if (raw == null) return null
+        if (raw is String) {
+            try {
+                return PendingUpdate(key, raw, decode(JSONObject(raw)))
+            } catch (_: JSONException) {
+                // A damaged record must not prevent other pending changes from uploading.
+            }
+        }
+        finish(key, raw)
+        return null
     }
 
     fun pending(server: Server) = queuePending(server) ||
         prefs.all.keys.any { it.startsWith(bookmarkPrefix(server)) }
 
     @Synchronized
-    private fun finish(key: String, raw: String) {
-        if (prefs.getString(key, null) == raw) prefs.edit().remove(key).apply()
+    private fun finish(key: String, raw: Any) {
+        if (prefs.all[key] == raw) prefs.edit { remove(key) }
     }
 
     private fun queueKey(server: Server) = "queue:${server.key}"
@@ -121,17 +141,18 @@ class PlaybackSyncWorker(context: Context, parameters: WorkerParameters) : Corou
     override suspend fun doWork(): Result {
         val key = inputData.getString(ACCOUNT) ?: return Result.failure()
         val graph = applicationContext.groove
-        val server = graph.settings.server.value?.takeIf { it.key == key } ?: return Result.retry()
+        val server = graph.settings.server.value?.takeIf { it.key == key } ?: return Result.success()
         return try {
             while (graph.settings.server.value === server && graph.playbackSync.pending(server)) {
                 graph.playbackSync.upload(server, graph.api(server))
             }
-            if (graph.playbackSync.pending(server)) Result.retry() else {
+            if (graph.settings.server.value?.key != key) Result.success()
+            else if (graph.playbackSync.pending(server)) Result.retry() else {
                 graph.refreshSharedQueue.tryEmit(Unit)
                 Result.success()
             }
         } catch (_: IOException) {
-            Result.retry()
+            if (graph.settings.server.value?.key == key) Result.retry() else Result.success()
         }
     }
 }
