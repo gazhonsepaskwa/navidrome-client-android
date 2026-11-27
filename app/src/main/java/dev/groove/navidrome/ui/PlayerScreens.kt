@@ -29,8 +29,6 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -125,8 +123,7 @@ internal fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Un
                         Icon(Icons.Rounded.SkipPrevious, "Previous track", Modifier.size(33.dp))
                     }
                     FilledIconButton(model::togglePlayback, Modifier.size(69.dp)) {
-                        Icon(if (playback.playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (playback.playWhenReady) "Pause" else "Play", Modifier.size(36.dp))
+                        PlayPauseIcon(playback.playWhenReady, size = 36.dp)
                     }
                     if (track.isEpisode) IconButton({ model.seek(model.position() + 30_000L) }) {
                         Icon(Icons.Rounded.Forward30, "Forward 30 seconds", Modifier.size(33.dp))

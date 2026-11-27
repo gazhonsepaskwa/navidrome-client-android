@@ -1,5 +1,7 @@
 package dev.groove.navidrome.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -57,7 +61,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -103,6 +110,23 @@ fun GrooveMark(modifier: Modifier = Modifier) {
         drawCircle(ink, unit * .25f, center, style = Stroke(unit * .055f))
         drawCircle(ink, unit * .075f, center)
         drawLine(ink, Offset(center.x, center.y), Offset(center.x + unit * .39f, center.y), unit * .06f)
+    }
+}
+
+@Composable
+internal fun PlayPauseIcon(playing: Boolean, size: Dp = 24.dp) {
+    val description = if (playing) "Pause" else "Play"
+    if (LocalInk.current) {
+        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, description, Modifier.size(size))
+        return
+    }
+    Crossfade(
+        targetState = playing,
+        modifier = Modifier.size(size).semantics { contentDescription = description },
+        animationSpec = tween(durationMillis = 140),
+        label = "Play and pause",
+    ) { showPause ->
+        Icon(if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.fillMaxSize())
     }
 }
 

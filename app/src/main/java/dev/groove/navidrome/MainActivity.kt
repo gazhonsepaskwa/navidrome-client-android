@@ -2,18 +2,31 @@ package dev.groove.navidrome
 
 import android.app.SearchManager
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.groove.navidrome.data.PodcastNotifications
+import dev.groove.navidrome.data.ThemeMode
 import dev.groove.navidrome.ui.GrooveApp
 import dev.groove.navidrome.ui.GrooveModel
-import dev.groove.navidrome.data.PodcastNotifications
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -22,7 +35,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { GrooveApp(model) }
+        val motion = GrooveMotionScale(this)
+        val root = ComposeView(this)
+        root.setParentCompositionContext(root.createLifecycleAwareWindowRecomposer(motion, lifecycle))
+        root.setContent { GrooveApp(model) }
+        setContentView(root)
         if (savedInstanceState == null) playFromIntent(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -50,4 +67,36 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private class GrooveMotionScale(activity: MainActivity) : MotionDurationScale, DefaultLifecycleObserver {
+    private val resolver = activity.contentResolver
+    private var systemScale by mutableFloatStateOf(readSystemScale())
+    private var ink by mutableStateOf(activity.groove.settings.preferences.value.theme == ThemeMode.Ink)
+
+    override val scaleFactor: Float get() = if (ink) 0f else systemScale
+
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            systemScale = readSystemScale()
+        }
+    }
+
+    init {
+        activity.lifecycle.addObserver(this)
+        activity.lifecycleScope.launch {
+            activity.groove.settings.preferences.collect { ink = it.theme == ThemeMode.Ink }
+        }
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        systemScale = readSystemScale()
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        resolver.unregisterContentObserver(observer)
+    }
+
+    private fun readSystemScale() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
 }
