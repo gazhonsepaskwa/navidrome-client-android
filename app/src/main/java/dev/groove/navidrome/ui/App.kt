@@ -1,0 +1,253 @@
+package dev.groove.navidrome.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.groove.navidrome.data.Server
+import dev.groove.navidrome.data.ThemeMode
+import dev.groove.navidrome.data.Track
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Rounded.Home), Search("Search", Icons.Rounded.Search), Library("Library", Icons.Rounded.LibraryMusic),
+}
+
+data class TrackMenu(val track: Track, val playlistId: String? = null, val playlistIndex: Int? = null)
+
+@Composable
+fun GrooveApp(model: GrooveModel) {
+    val prefs by model.preferences.collectAsStateWithLifecycle()
+    val server by model.server.collectAsStateWithLifecycle()
+    val activity = LocalActivity.current
+    val systemDark = isSystemInDarkTheme()
+    val dark = prefs.theme == ThemeMode.Night || (prefs.theme == ThemeMode.Dynamic && systemDark)
+    SideEffect {
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+    GrooveTheme(prefs.theme) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            val current = server
+            CompositionLocalProvider(LocalServer provides current) {
+                if (current == null) ConnectionScreen(model, null, onSaved = {})
+                else key(current.key) { LibraryApp(model, current) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryApp(model: GrooveModel, server: Server) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var history by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val tabState = rememberSaveableStateHolder()
+    var trackMenu by remember { mutableStateOf<TrackMenu?>(null) }
+    var playlistDialog by remember { mutableStateOf<Track?>(null) }
+    val playback by model.playback.collectAsStateWithLifecycle()
+    val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val context = LocalContext.current
+    var requestedNotifications by rememberSaveable { mutableStateOf(false) }
+    val downloads: (List<Track>) -> Unit = { tracks ->
+        model.saveOffline(tracks)
+        if (Build.VERSION.SDK_INT >= 33 && !requestedNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestedNotifications = true
+            notification.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val navigate: (String) -> Unit = { route ->
+        if (history.lastOrNull() != route) history = history + route
+    }
+    val back: () -> Unit = { history = history.dropLast(1) }
+    val route = history.lastOrNull()
+    val full = route == "player" || route == "queue" || route == "connection" || route == "lyrics"
+    val homeTint = route == null && tab == Tab.Home && !LocalInk.current
+    val more: (Track) -> Unit = { trackMenu = TrackMenu(it) }
+
+    LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(it) } }
+    BackHandler(history.isNotEmpty(), back)
+
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        containerColor = if (homeTint) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
+        contentWindowInsets = if (full) WindowInsets(0, 0, 0, 0)
+        else WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (!full) {
+                Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                    playback.current?.let {
+                        MiniPlayer(it, playback.playWhenReady, { navigate("player") }, model::togglePlayback,
+                            model::next.takeIf { playback.hasNext })
+                    }
+                    if (LocalInk.current) HorizontalDivider()
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                        for (item in Tab.entries) {
+                            NavigationBarItem(
+                                selected = tab == item,
+                                onClick = {
+                                    tab = item
+                                    history = emptyList()
+                                },
+                                icon = { Icon(item.icon, null) },
+                                label = { Text(item.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) { frame ->
+        val modifier = Modifier.fillMaxSize().padding(frame)
+        Column(modifier) {
+            val api = remember(server) { model.graph.api(server) }
+            if (route == null) {
+                tabState.SaveableStateProvider(tab.name) {
+                    when (tab) {
+                        Tab.Home -> HomeScreen(model, api, navigate)
+                        Tab.Search -> SearchScreen(model, api, navigate, more)
+                        Tab.Library -> LibraryScreen(model, api, navigate)
+                    }
+                }
+            } else key(route) {
+                val id = route.substringAfter('/', "")
+                when (route.substringBefore('/')) {
+                    "album" -> AlbumScreen(model, api, id, back, navigate, more, downloads)
+                    "artist" -> ArtistScreen(model, api, id, back, navigate)
+                    "playlist" -> PlaylistScreen(model, api, id, back, { trackMenu = it }, downloads)
+                    "albums" -> AlbumBrowser(model, api, id, back, navigate)
+                    "genre" -> AlbumBrowser(model, api, "byGenre", back, navigate, genre = id)
+                    "artists" -> ArtistsScreen(api, back, navigate)
+                    "favorites" -> FavoritesScreen(model, api, back, navigate, more)
+                    "downloads" -> DownloadsScreen(model, server, back)
+                    "podcasts" -> PodcastsScreen(model, server, back, navigate)
+                    "podcasts-server" -> ServerPodcastsScreen(api, back, navigate)
+                    "podcast-server" -> ServerPodcastScreen(model, api, id, back, more)
+                    "podcast-rss" -> RssPodcastScreen(model, server, id, back, more)
+                    "stats" -> ListeningStatsScreen(model, api, back, navigate, more)
+                    "history" -> RecentTracksScreen(model, server, back, more)
+                    "track" -> TrackDetailsScreen(model, api, id, back)
+                    "settings" -> SettingsScreen(model, server, back, { navigate("connection") })
+                    "connection" -> ConnectionScreen(model, server, back, back)
+                    "player" -> PlayerScreen(model, playback, back, navigate, more)
+                    "queue" -> QueueScreen(model, playback, back)
+                    "lyrics" -> LyricsScreen(model, api, playback, back)
+                }
+            }
+        }
+    }
+    trackMenu?.let { selection ->
+        TrackActions(
+            model, selection, close = { trackMenu = null }, navigate = navigate, download = { downloads(listOf(it)) },
+            addToPlaylist = { playlistDialog = it },
+        )
+    }
+    playlistDialog?.let { track ->
+        AddToPlaylistDialog(model, server, track) { playlistDialog = null }
+    }
+}
+
+@Composable
+private fun MiniPlayer(track: Track, playing: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, onNext: (() -> Unit)?) {
+    val shape = RoundedCornerShape(17.dp)
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = shape, color = colors.surfaceContainerHigh,
+        border = if (LocalInk.current) BorderStroke(1.dp, colors.outline) else null,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open player", onClick = onOpen)
+                .padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Cover(track.cover, Modifier.size(43.dp), 160, RoundedCornerShape(8.dp))
+                TextRows(track.title, track.artist, Modifier.weight(1f))
+            }
+            IconButton(onClick = onToggle, modifier = Modifier.padding(end = if (onNext == null) 5.dp else 0.dp)) {
+                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play")
+            }
+            if (onNext != null) IconButton(onNext, Modifier.padding(end = 5.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Skip to next track")
+            }
+        }
+    }
+}
+
+@Composable
+fun FullScreen(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier.fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .navigationBarsPadding()) { content() }
+}

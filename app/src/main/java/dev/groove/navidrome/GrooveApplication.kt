@@ -1,0 +1,137 @@
+package dev.groove.navidrome
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import dev.groove.navidrome.data.ListeningHistory
+import dev.groove.navidrome.data.MediaAddress
+import dev.groove.navidrome.data.PodcastStore
+import dev.groove.navidrome.data.ScrobbleQueue
+import dev.groove.navidrome.data.Server
+import dev.groove.navidrome.data.Settings
+import dev.groove.navidrome.data.Subsonic
+import dev.groove.navidrome.data.Track
+import dev.groove.navidrome.data.podcastArtwork
+import dev.groove.navidrome.data.podcastUrl
+import dev.groove.navidrome.media.CoverProvider
+import dev.groove.navidrome.media.OfflineStore
+import dev.groove.navidrome.media.QueueStore
+import dev.groove.navidrome.media.SleepTimer
+import dev.groove.navidrome.media.trackMetadata
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class GrooveApplication : Application(), ImageLoaderFactory {
+    val graph by lazy { AppGraph(this) }
+
+    override fun newImageLoader() = ImageLoader.Builder(this)
+        .callFactory { graph.mediaCalls }
+        .crossfade(false)
+        .respectCacheHeaders(false)
+        .build()
+}
+
+val Context.groove get() = (applicationContext as GrooveApplication).graph
+
+@OptIn(UnstableApi::class)
+class AppGraph(val context: Context) {
+    val settings = Settings(context)
+    val queue = QueueStore(context)
+    val history = ListeningHistory(context)
+    val scrobbles by lazy { ScrobbleQueue(context) }
+    val sleepTimer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
+    val http = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url.host != MediaAddress.HOST) {
+                chain.proceed(request)
+            } else {
+                val url = MediaAddress.resolve(request.url, settings.server.value)
+                val response = chain.proceed(request.newBuilder().url(url).build())
+                val mime = response.header("Content-Type").orEmpty().substringBefore(';').trim()
+                if (response.isSuccessful && (mime == "application/json" || mime == "text/html" ||
+                        mime == "application/xml" || mime == "text/xml")) {
+                    response.close()
+                    throw IOException("The server did not return a media file.")
+                }
+                // Keep authenticated URLs out of response metadata exposed to clients.
+                response.newBuilder().request(request).build()
+            }
+        }.build()
+    private val podcastHttp by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+    val podcasts by lazy { PodcastStore(context, podcastHttp) }
+    val mediaCalls = Call.Factory { request ->
+        val client = if (request.url.host == MediaAddress.HOST) http else podcastHttp
+        client.newCall(request)
+    }
+    val upstream by lazy { OkHttpDataSource.Factory(mediaCalls).setUserAgent("Groove/1.2") }
+    val database by lazy { StandaloneDatabaseProvider(context) }
+    val offlineCache by lazy { SimpleCache(File(context.filesDir, "downloads"), NoOpCacheEvictor(), database) }
+    private val streamCache by lazy {
+        SimpleCache(File(context.cacheDir, "streams"), LeastRecentlyUsedCacheEvictor(128L * 1024 * 1024), database)
+    }
+    val offline by lazy { OfflineStore(this) }
+
+    fun api(server: Server = requireNotNull(settings.server.value) { "Connect your Navidrome server first." }) =
+        Subsonic(server, http)
+
+    fun artwork(server: Server, cover: String?, size: Int): String? =
+        cover?.let { (podcastArtwork(it) ?: MediaAddress.url(server, "cover", it, size)).toString() }
+
+    fun audioUrl(server: Server, track: Track, download: Boolean) = track.episodeUrl?.let(::podcastUrl)
+        ?: if (download) MediaAddress.url(server, "download", track.id)
+        else MediaAddress.url(server, "stream", track.id, settings.preferences.value.quality.kbps)
+
+    fun episodeCacheKey(server: Server, track: Track): String? =
+        track.episodeUrl?.let { "${server.key}:${track.id}" }
+
+    fun trackArtwork(server: Server, track: Track): Uri? = track.cover?.let { cover ->
+        if (track.episodeUrl == null) CoverProvider.uri(context, server, cover)
+        else podcastArtwork(cover)?.let { Uri.parse(it.toString()) }
+    }
+
+    fun playbackDataSource() = CacheDataSource.Factory()
+        .setCache(offlineCache)
+        .setCacheWriteDataSinkFactory(null)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        .setUpstreamDataSourceFactory(
+            CacheDataSource.Factory().setCache(streamCache)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .setUpstreamDataSourceFactory(upstream)
+        )
+
+    fun item(server: Server, track: Track): MediaItem {
+        val downloaded = offline.isComplete(server, track)
+        return MediaItem.Builder()
+            .setMediaId("track:${track.id}")
+            .setUri(Uri.parse(audioUrl(server, track, downloaded).toString()))
+            .setCustomCacheKey(episodeCacheKey(server, track))
+            .setMediaMetadata(trackMetadata(track, trackArtwork(server, track)))
+            .build()
+    }
+}
