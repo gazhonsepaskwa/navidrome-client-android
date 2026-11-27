@@ -127,7 +127,8 @@ fun ListeningStatsScreen(model: GrooveModel, api: Subsonic, back: () -> Unit,
                 item("top-tracks") { SectionHeader("Top tracks", Modifier.padding(vertical = 8.dp)) }
                 itemsIndexed(tracks, key = { _, track -> "rank:${track.id}" }) { index, track ->
                     TrackRow(track, { model.play(tracks, index) }, { more(track) },
-                        subtitle = "${track.artist} · ${playsLabel(track.playCount ?: 0)}", index = index + 1)
+                        subtitle = "${track.artist} · ${playsLabel(track.playCount ?: 0)}", index = index + 1,
+                        onPlayNext = { model.enqueue(listOf(track), next = true) })
                 }
             }
             val artists = ready?.stats?.topArtists.orEmpty()
@@ -183,7 +184,8 @@ fun RecentTracksScreen(model: GrooveModel, server: Server, back: () -> Unit, mor
             }
             itemsIndexed(entries, key = { _, item -> item.track.id }) { index, item ->
                 TrackRow(item.track, { model.play(tracks, index) }, { more(item.track) },
-                    subtitle = "${item.track.artist} · ${dateLabel(item.time)}")
+                    subtitle = "${item.track.artist} · ${dateLabel(item.time)}",
+                    onPlayNext = { model.enqueue(listOf(item.track), next = true) })
             }
         }
     }

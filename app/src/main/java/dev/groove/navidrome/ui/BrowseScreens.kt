@@ -170,7 +170,8 @@ fun ResultsList(result: SearchResults, model: GrooveModel, navigate: (String) ->
         if (result.tracks.isNotEmpty()) {
             item { SectionHeader("Tracks", Modifier.padding(top = 8.dp, bottom = 5.dp)) }
             itemsIndexed(result.tracks, key = { index, track -> "track:${track.id}:$index" }) { index, track ->
-                TrackRow(track, { onUse(); model.play(result.tracks, index) }, { onUse(); more(track) }, active = playback.current?.id == track.id)
+                TrackRow(track, { onUse(); model.play(result.tracks, index) }, { onUse(); more(track) },
+                    active = playback.current?.id == track.id, onPlayNext = { onUse(); model.enqueue(listOf(track), next = true) })
             }
         }
         if (result.albums.isNotEmpty()) {

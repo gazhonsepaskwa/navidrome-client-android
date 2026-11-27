@@ -207,22 +207,26 @@ fun TextRows(title: String, subtitle: String, modifier: Modifier = Modifier, act
 fun TrackRow(
     track: Track, onPlay: () -> Unit, onMore: (() -> Unit)?,
     modifier: Modifier = Modifier, active: Boolean = false, subtitle: String = track.artist,
-    index: Int? = null, trailing: @Composable RowScope.() -> Unit = {},
+    index: Int? = null, onPlayNext: (() -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(
-        modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Play ${track.title}", onClick = onPlay)
-            .padding(start = ScreenSide, end = 8.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (index != null) {
-            Text(index.toString(), Modifier.size(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium)
-        } else Cover(track.cover, Modifier.size(46.dp), 160, RoundedCornerShape(8.dp))
-        TextRows(track.title, subtitle, Modifier.weight(1f), active)
-        trailing()
-        if (onMore != null) IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options for ${track.title}") }
+    val row: @Composable (Modifier) -> Unit = { rowModifier ->
+        Row(
+            rowModifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Play ${track.title}", onClick = onPlay)
+                .padding(start = ScreenSide, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (index != null) {
+                Text(index.toString(), Modifier.size(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium)
+            } else Cover(track.cover, Modifier.size(46.dp), 160, RoundedCornerShape(8.dp))
+            TextRows(track.title, subtitle, Modifier.weight(1f), active)
+            trailing()
+            if (onMore != null) IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options for ${track.title}") }
+        }
     }
+    if (onPlayNext != null && track.hasAudio && !track.isEpisode) SwipeToPlayNext(modifier, onPlayNext, row)
+    else row(modifier)
     if (LocalInk.current) HorizontalDivider(Modifier.padding(horizontal = ScreenSide))
 }
 

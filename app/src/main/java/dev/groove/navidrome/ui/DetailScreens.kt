@@ -118,7 +118,8 @@ internal fun LibraryMixScreen(model: GrooveModel, api: Subsonic, back: () -> Uni
                     }
                     itemsIndexed(tracks) { index, track ->
                         TrackRow(track, { model.play(tracks, index) }, { more(track) },
-                            active = playback.current?.id == track.id)
+                            active = playback.current?.id == track.id,
+                            onPlayNext = { model.enqueue(listOf(track), next = true) })
                     }
                 }
             }
@@ -273,7 +274,7 @@ private fun CollectionList(model: GrooveModel, title: String, subtitle: String, 
         if (tracks.isNotEmpty() && shown.isEmpty()) item { StateMessage("No matching tracks") }
         items(shown, key = { row -> "${row.track.id}:${row.occurrence}" }) { (index, track) ->
             TrackRow(track, { model.play(tracks, index) }, { more(index, track) }, active = playback.current?.id == track.id,
-                index = index + 1)
+                index = index + 1, onPlayNext = { model.enqueue(listOf(track), next = true) })
         }
     }
 }
@@ -338,7 +339,9 @@ fun DownloadsScreen(model: GrooveModel, server: Server, back: () -> Unit) {
                         item.state == Download.STATE_FAILED || item.state == Download.STATE_STOPPED ->
                             model.saveOffline(listOf(item.track))
                     }
-                }, null, subtitle = status, trailing = {
+                }, null, subtitle = status, onPlayNext = if (item.complete) {
+                    { model.enqueue(listOf(item.track), next = true) }
+                } else null, trailing = {
                     IconButton({ remove = item.track }) { Icon(Icons.Rounded.Delete, "Remove download") }
                 })
                 if (item.state == Download.STATE_DOWNLOADING && transfer?.fraction != null) {
