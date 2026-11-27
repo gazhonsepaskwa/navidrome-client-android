@@ -290,7 +290,7 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                         "track" -> TrackDetailsScreen(model, api, id, back)
                         "settings" -> SettingsScreen(model, server, back, { navigate("connection") }, requestPermission)
                         "connection" -> ConnectionScreen(model, server, back, back)
-                        "player" -> PlayerScreen(model, playback, back, navigate, more)
+                        "player" -> PlayerScreen(model, api, playback, back, navigate, more)
                         "queue" -> QueueScreen(model, playback, back)
                         "lyrics" -> LyricsScreen(model, api, playback, back)
                     }

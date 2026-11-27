@@ -3,19 +3,40 @@ package dev.groove.navidrome.ui
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,10 +49,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.groove.navidrome.data.BrowseKeys
 import dev.groove.navidrome.data.Lyrics
 import dev.groove.navidrome.data.Subsonic
@@ -45,10 +79,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.abs
 
 @Composable
 internal fun LyricsScreen(model: GrooveModel, api: Subsonic, playback: Playback, back: () -> Unit) {
     val track = playback.current
+    val colors = MaterialTheme.colorScheme
+    val backdrop = if (LocalInk.current) Modifier.background(colors.background) else
+        Modifier.background(Brush.verticalGradient(listOf(colors.surfaceContainer, colors.background, colors.background)))
+    FullScreen(backdrop) {
+        if (track == null) {
+            ScreenHeader("Lyrics", back)
+            StateMessage("Nothing is playing")
+        } else LyricsContent(model, api, track, playback, back)
+    }
+}
+
+@Composable
+internal fun LyricsPanel(model: GrooveModel, api: Subsonic, track: Track, playback: Playback) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxSize(), shape = RoundedCornerShape(22.dp), color = colors.surfaceContainer,
+        border = if (LocalInk.current) BorderStroke(1.dp, colors.outline) else null) {
+        Column(Modifier.fillMaxSize()) { LyricsContent(model, api, track, playback, back = null) }
+    }
+}
+
+@Composable
+private fun LyricsContent(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, back: (() -> Unit)?) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var exportingTrack by rememberSaveable(api.server.key) { mutableStateOf<String?>(null) }
@@ -70,25 +127,22 @@ internal fun LyricsScreen(model: GrooveModel, api: Subsonic, playback: Playback,
         }
     }
 
-    FullScreen {
-        ScreenHeader("Lyrics", back)
-        if (track == null) StateMessage("Nothing is playing")
-        else key(api.server.key, track.id) {
-            TrackLyrics(model, api, track, playback) { filename ->
-                exportingTrack = track.id
-                try {
-                    filePicker.launch(filename)
-                } catch (_: ActivityNotFoundException) {
-                    exportingTrack = null
-                    model.notify("No file picker is available.")
-                }
+    key(api.server.key, track.id) {
+        TrackLyrics(model, api, track, playback, back) { filename ->
+            exportingTrack = track.id
+            try {
+                filePicker.launch(filename)
+            } catch (_: ActivityNotFoundException) {
+                exportingTrack = null
+                model.notify("No file picker is available.")
             }
         }
     }
 }
 
 @Composable
-private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, export: (String) -> Unit) {
+private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, back: (() -> Unit)?,
+    export: (String) -> Unit) {
     val store = model.graph.lyricsStore
     val (initial, retry) = loadRemote(api, BrowseKeys.lyrics(track), load = {
         store.load(api.server, track.id) ?: store.cache(api.server, track.id, api.lyrics(track))
@@ -103,6 +157,7 @@ private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playbac
     var draft by rememberSaveable { mutableStateOf("") }
     var draftError by rememberSaveable { mutableStateOf(false) }
     var exportHelp by rememberSaveable { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
 
     suspend fun save(value: Lyrics) {
         store.save(api.server, track.id, value)
@@ -125,48 +180,72 @@ private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playbac
         }
     }
 
-    TextRows(track.title, track.artist, Modifier.padding(horizontal = ScreenSide, vertical = 6.dp))
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = ScreenSide),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (lyrics == null || !lyrics.synced || lyrics.estimated) {
-            Button({
-                work("Searching for lyrics…") {
-                    val result = model.graph.lyricsSearch.find(track, duration)
-                    when {
-                        result == null -> notice = "No matching lyrics found."
-                        lyrics != null && !result.synced -> notice = "No synced lyrics found."
-                        else -> { save(result); notice = "Lyrics saved on this device." }
-                    }
-                }
-            }, enabled = busy == null) { Text("Search lyrics") }
-        }
-        TextButton({
-            draft = ""
-            draftError = false
-            paste = true
-        }, enabled = busy == null) { Text("Paste lyrics") }
-        if (lyrics != null) {
-            if (!lyrics.synced && duration > 0) TextButton({
-                work("Estimating timing…") { save(estimateLyrics(lyrics, duration)) }
-            }, enabled = busy == null) { Text("Estimate timing") }
-            if (lyrics.estimated) TextButton({
-                work("Saving lyrics…") { save(Lyrics(lyrics.lines.map { it.copy(startMs = null) }, synced = false)) }
-            }, enabled = busy == null) { Text("Remove estimates") }
-            TextButton({ exportHelp = true }, enabled = busy == null) { Text("Save for Navidrome") }
+    fun searchLyrics() = work("Searching for lyrics…") {
+        val result = model.graph.lyricsSearch.find(track, duration)
+        when {
+            result == null -> notice = "No matching lyrics found."
+            lyrics != null && !result.synced -> notice = "No synced lyrics found."
+            else -> {
+                save(result)
+                model.notify("Lyrics saved on this device.")
+            }
         }
     }
-    listOfNotNull(busy ?: notice, if (lyrics?.estimated == true) "Estimated timing" else null).forEach { message ->
-        Text(message, Modifier.padding(horizontal = ScreenSide, vertical = 5.dp),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    fun openPaste() {
+        draft = ""
+        draftError = false
+        paste = true
+    }
+
+    val actions: @Composable () -> Unit = {
+        if (lyrics != null) Box {
+            IconButton({ options = true }, enabled = busy == null) {
+                Icon(Icons.Rounded.MoreVert, "Lyrics options")
+            }
+            DropdownMenu(options, { options = false }) {
+                if (!lyrics.synced || lyrics.estimated) DropdownMenuItem({ Text("Search lyrics") }, {
+                    options = false
+                    searchLyrics()
+                })
+                DropdownMenuItem({ Text("Paste lyrics") }, {
+                    options = false
+                    openPaste()
+                })
+                if (!lyrics.synced && duration > 0) DropdownMenuItem({ Text("Estimate timing") }, {
+                    options = false
+                    work("Estimating timing…") { save(estimateLyrics(lyrics, duration)) }
+                })
+                if (lyrics.estimated) DropdownMenuItem({ Text("Remove estimates") }, {
+                    options = false
+                    work("Saving lyrics…") { save(Lyrics(lyrics.lines.map { it.copy(startMs = null) }, synced = false)) }
+                })
+                DropdownMenuItem({ Text("Save for Navidrome") }, {
+                    options = false
+                    exportHelp = true
+                })
+            }
+        }
+    }
+    if (back != null) {
+        ScreenHeader("Lyrics", back) { actions() }
+        LyricsTrackCard(track, lyrics?.estimated == true)
+    } else if (lyrics != null) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (lyrics.estimated) Text("Estimated timing", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.weight(1f))
+            actions()
+        }
     }
     if (lyrics != null) {
-        LyricLines(model, playback, lyrics)
-    } else if (busy == null) {
-        when (initial) {
-            Remote.Loading -> Loading()
-            is Remote.Failed -> StateMessage("Couldn’t load server lyrics", initial.message, retry)
-            is Remote.Ready -> StateMessage("No lyrics for this track")
+        (busy ?: notice)?.let { message ->
+            Text(message, Modifier.padding(horizontal = ScreenSide, vertical = 6.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        LyricLines(model, playback, lyrics, inArtwork = back == null)
+    } else {
+        LyricsEmptyState(initial, busy, notice, ::searchLyrics, ::openPaste, retry)
     }
 
     if (paste) AlertDialog(
@@ -187,7 +266,7 @@ private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playbac
                     }
                     save(value)
                     paste = false
-                    notice = "Lyrics saved on this device."
+                    model.notify("Lyrics saved on this device.")
                 }
             }, enabled = draft.isNotBlank() && busy == null) { Text("Save lyrics") }
         },
@@ -212,28 +291,114 @@ private fun TrackLyrics(model: GrooveModel, api: Subsonic, track: Track, playbac
 }
 
 @Composable
-private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics) {
+private fun LyricsTrackCard(track: Track, estimated: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth().padding(horizontal = ScreenSide, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh,
+        border = if (LocalInk.current) BorderStroke(1.dp, colors.outline) else null) {
+        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Cover(track.cover, Modifier.size(48.dp), 160, RoundedCornerShape(9.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(track.title, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (estimated) Text("Estimated timing", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsEmptyState(initial: Remote<Lyrics>, busy: String?, notice: String?, search: () -> Unit,
+    paste: () -> Unit, retry: () -> Unit) {
+    val title = busy ?: when (initial) {
+        Remote.Loading -> "Looking for server lyrics…"
+        is Remote.Failed -> "Couldn’t load server lyrics"
+        is Remote.Ready -> notice ?: "No lyrics for this track"
+    }
+    val detail = (initial as? Remote.Failed)?.let { notice ?: it.message }
+    Box(Modifier.fillMaxSize().padding(horizontal = ScreenSide), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            if (detail != null && busy == null) Text(detail, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                Button(search, enabled = busy == null) { Text("Search lyrics") }
+                TextButton(paste, enabled = busy == null) { Text("Paste lyrics") }
+            }
+            if (initial is Remote.Failed && busy == null) TextButton(retry) { Text("Retry server") }
+        }
+    }
+}
+
+@Composable
+private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, inArtwork: Boolean) {
     val ink = LocalInk.current
     val list = rememberLazyListState()
     val position = livePosition(model, playback, tick = lyrics.synced && !ink)
+    val colors = MaterialTheme.colorScheme
+    val timed = lyrics.synced && !ink
+    val centered = inArtwork && timed
+    var followed by remember(lyrics) { mutableStateOf(false) }
     val current by remember(lyrics, position, ink) {
         derivedStateOf {
-            if (lyrics.synced && !ink) lyrics.lines.indexOfLast { it.startMs?.let { start -> start <= position.value } == true }
+            if (timed) lyrics.lines.indexOfLast { it.startMs?.let { start -> start <= position.value } == true }
             else -1
         }
     }
-    if (current >= 0) LaunchedEffect(current) { list.scrollToItem(current) }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = ScreenSide, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        itemsIndexed(lyrics.lines) { index, line ->
-            val foreground = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            val style = if (index == current) MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
-                else MaterialTheme.typography.titleLarge
-            val start = line.startMs
-            if (start != null && line.text.isNotBlank()) TextButton({ model.seek(start) },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 5.dp)) {
-                Text(line.text, style = style, color = foreground)
-            } else Text(line.text, style = style, color = foreground)
+    if (current >= 0) LaunchedEffect(current, centered) {
+        val target = if (centered) current else (current - 1).coerceAtLeast(0)
+        if (!followed || !playback.playing || abs(list.firstVisibleItemIndex - target) > 3) list.scrollToItem(target)
+        else list.animateScrollToItem(target)
+        followed = true
+    }
+    val style = MaterialTheme.typography.titleLarge.copy(fontSize = if (timed) 26.sp else 23.sp,
+        lineHeight = if (timed) 34.sp else 31.sp, fontWeight = FontWeight.Bold)
+    val edges = if (centered) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.16f to Color.Black,
+                0.84f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+        } else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val lead = if (centered) maxHeight * 0.36f else 13.dp
+        val tail = if (centered) maxHeight * 0.53f else 32.dp
+        LazyColumn(Modifier.fillMaxSize().then(edges), state = list,
+            contentPadding = PaddingValues(start = ScreenSide, end = ScreenSide, top = lead, bottom = tail),
+            verticalArrangement = Arrangement.spacedBy(if (centered) 12.dp else 8.dp)) {
+            itemsIndexed(lyrics.lines) { index, line ->
+                val active = index == current
+                val foreground = when {
+                    active -> colors.primary
+                    centered && current >= 0 -> colors.onSurfaceVariant.copy(alpha =
+                        if (abs(index - current) == 1) 0.72f else 0.49f)
+                    index < current -> colors.onSurfaceVariant.copy(alpha = 0.64f)
+                    timed && current >= 0 -> colors.onSurfaceVariant
+                    else -> colors.onSurface
+                }
+                val start = line.startMs
+                val seek = if (start != null && line.text.isNotBlank()) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Seek to lyric") { model.seek(start) }
+                } else Modifier
+                val cue = if (active) Modifier.semantics { stateDescription = "Current lyric" } else Modifier
+                Row(Modifier.fillMaxWidth().then(seek).then(cue).padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (centered) {
+                        val color by animateColorAsState(foreground, tween(240), label = "Lyric emphasis")
+                        val scale by animateFloatAsState(if (active || current < 0) 1f else 0.95f, tween(260),
+                            label = "Lyric scale")
+                        Text(line.text, Modifier.weight(1f).graphicsLayer { scaleX = scale; scaleY = scale },
+                            style = style, color = color, textAlign = TextAlign.Center)
+                    } else {
+                        if (timed) Box(Modifier.padding(top = 4.dp).size(width = 3.dp, height = 26.dp)
+                            .background(if (active) colors.primary else Color.Transparent, RoundedCornerShape(2.dp)))
+                        Text(line.text, Modifier.weight(1f), style = style, color = foreground)
+                    }
+                }
+            }
         }
     }
 }
