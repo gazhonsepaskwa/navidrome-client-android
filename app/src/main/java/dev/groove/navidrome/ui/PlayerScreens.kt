@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,9 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
-import dev.groove.navidrome.data.Subsonic
-import dev.groove.navidrome.data.BrowseKeys
 import dev.groove.navidrome.data.Track
 import dev.groove.navidrome.media.SleepTimer
 import kotlinx.coroutines.delay
@@ -275,7 +267,7 @@ private fun Timeline(model: GrooveModel, playback: Playback) {
 }
 
 @Composable
-private fun livePosition(model: GrooveModel, playback: Playback, tick: Boolean = true): State<Long> {
+internal fun livePosition(model: GrooveModel, playback: Playback, tick: Boolean = true): State<Long> {
     val ink = LocalInk.current
     return produceState(playback.position, playback.current?.id, playback.index, playback.playing, playback.position, ink, tick) {
         value = model.position()
@@ -331,43 +323,6 @@ fun QueueScreen(model: GrooveModel, playback: Playback, back: () -> Unit) {
             }) { Text("Keep current track") }
         },
     )
-}
-
-@Composable
-fun LyricsScreen(model: GrooveModel, api: Subsonic, playback: Playback, back: () -> Unit) {
-    val track = playback.current
-    FullScreen {
-        ScreenHeader("Lyrics", back)
-        if (track == null) StateMessage("Nothing is playing")
-        else RemoteContent(api, BrowseKeys.lyrics(track), load = { api.lyrics(track) }) { lyrics ->
-            if (lyrics.lines.isEmpty()) StateMessage("No lyrics for this track")
-            else {
-                val ink = LocalInk.current
-                val list = rememberLazyListState()
-                val position = livePosition(model, playback, tick = lyrics.synced && !ink)
-                val current by remember(lyrics, position, ink) {
-                    derivedStateOf {
-                        if (lyrics.synced && !ink) lyrics.lines.indexOfLast { it.startMs?.let { start -> start <= position.value } == true }
-                        else -1
-                    }
-                }
-                if (current >= 0) LaunchedEffect(current) { list.scrollToItem(current + 1) }
-                LazyColumn(state = list, contentPadding = PaddingValues(horizontal = ScreenSide, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    item { TextRows(track.title, track.artist, Modifier.padding(bottom = 13.dp)) }
-                    itemsIndexed(lyrics.lines) { index, line ->
-                        val foreground = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        val style = if (index == current) MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
-                            else MaterialTheme.typography.titleLarge
-                        if (line.startMs != null) TextButton({ model.seek(line.startMs) },
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 5.dp)) {
-                            Text(line.text, style = style, color = foreground)
-                        } else Text(line.text, style = style, color = foreground)
-                    }
-                }
-            }
-        }
-    }
 }
 
 internal fun formatTime(ms: Long): String {

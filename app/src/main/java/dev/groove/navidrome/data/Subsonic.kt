@@ -239,18 +239,27 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
             call("getLyricsBySongId", listOf("id" to track.id)).optJSONObject("lyricsList")
                 ?.optJSONArray("structuredLyrics").objects { entry ->
                     val synced = entry.optBoolean("synced")
+                    val offset = entry.optLong("offset").coerceIn(-60_000, 60_000)
                     Lyrics(entry.optJSONArray("line").objects { line ->
-                        LyricLine(line.optString("value"), line.optLong("start").takeIf { synced && line.has("start") })
+                        val start = line.optLong("start", -1).takeIf { synced && it >= 0 }
+                        LyricLine(line.optString("value"), start?.let { (it - offset).coerceAtLeast(0) })
                     }, synced)
-                }.filter { it.lines.isNotEmpty() }
+                }.filter { lyrics -> lyrics.lines.any { it.text.isNotBlank() } }
         } catch (_: ServerException) {
             emptyList()
         }
-        structured.firstOrNull { it.synced }?.let { return it }
-        structured.firstOrNull()?.let { return it }
-        val plain = call("getLyrics", listOf("artist" to track.artist, "title" to track.title))
-            .optJSONObject("lyrics")?.text("value")
-        return Lyrics(plain?.lines()?.map { LyricLine(it, null) }.orEmpty(), false)
+        structured.firstOrNull { it.synced && it.lines.any { line -> line.startMs != null } }?.let { lyrics ->
+            return lyrics.copy(lines = lyrics.lines.sortedBy { it.startMs ?: Long.MAX_VALUE })
+        }
+        (structured.firstOrNull { !it.synced } ?: structured.firstOrNull())?.let { return it.copy(synced = false) }
+        val plain = try {
+            call("getLyrics", listOf("artist" to track.artist, "title" to track.title))
+                .optJSONObject("lyrics")?.text("value")
+        } catch (error: ServerException) {
+            if (error.code !in listOf(20, 30, 70) && error.httpStatus !in listOf(404, 501)) throw error
+            null
+        }
+        return parseLyrics(plain.orEmpty())
     }
 
     private suspend fun call(
@@ -341,7 +350,9 @@ private suspend fun Call.read(): String = readResponse { response ->
     response.body?.string() ?: throw ServerException("The server returned an empty response.")
 }
 
-internal suspend fun <T> Call.readResponse(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+internal suspend fun <T> Call.readResponse(
+    httpError: ((Response) -> Exception)? = null, read: (Response) -> T,
+): T = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
@@ -351,7 +362,8 @@ internal suspend fun <T> Call.readResponse(read: (Response) -> T): T = suspendCa
         override fun onResponse(call: Call, response: Response) {
             try {
                 val value = response.use {
-                    if (!it.isSuccessful) throw ServerException("The server returned HTTP ${it.code}.", httpStatus = it.code)
+                    if (!it.isSuccessful) throw (httpError?.invoke(it)
+                        ?: ServerException("The server returned HTTP ${it.code}.", httpStatus = it.code))
                     read(it)
                 }
                 continuation.resume(value)

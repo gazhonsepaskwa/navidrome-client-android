@@ -17,6 +17,8 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import dev.groove.navidrome.data.ArtistUpdates
 import dev.groove.navidrome.data.ListeningHistory
+import dev.groove.navidrome.data.LyricsSearch
+import dev.groove.navidrome.data.LyricsStore
 import dev.groove.navidrome.data.MediaAddress
 import dev.groove.navidrome.data.PlaybackSync
 import dev.groove.navidrome.data.PodcastStore
@@ -94,6 +96,8 @@ class AppGraph(val context: Context) {
             .build()
     }
     internal val artistUpdates by lazy { ArtistUpdates(publicHttp) }
+    internal val lyricsSearch by lazy { LyricsSearch(publicHttp) }
+    internal val lyricsStore by lazy { LyricsStore(context) }
     val podcasts by lazy { PodcastStore(context, publicHttp) { server, show, episodes ->
         if (settings.server.value === server && settings.preferences.value.podcastNotifications) {
             PodcastNotifications.post(context, server, show, episodes)

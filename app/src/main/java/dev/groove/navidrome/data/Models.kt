@@ -146,7 +146,7 @@ data class SearchResults(
 data class Collection<T>(val item: T, val tracks: List<Track>)
 data class ArtistPage(val artist: Artist, val albums: List<Album>)
 data class LyricLine(val text: String, val startMs: Long?)
-data class Lyrics(val lines: List<LyricLine>, val synced: Boolean)
+data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val estimated: Boolean = false)
 
 internal fun JSONObject.text(key: String): String? =
     optString(key).takeIf { !isNull(key) && it.isNotBlank() }
