@@ -4,11 +4,13 @@ import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -338,43 +341,62 @@ private fun LyricsEmptyState(initial: Remote<Lyrics>, busy: String?, notice: Str
 private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, inArtwork: Boolean) {
     val ink = LocalInk.current
     val list = rememberLazyListState()
-    val position = livePosition(model, playback, tick = lyrics.synced && !ink)
     val colors = MaterialTheme.colorScheme
     val timed = lyrics.synced && !ink
     val centered = inArtwork && timed
-    var followed by remember(lyrics) { mutableStateOf(false) }
-    val current by remember(lyrics, position, ink) {
+    val position = livePosition(model, playback, tick = timed, intervalMs = if (centered) 80 else 450)
+    var previousLyric by remember(lyrics, centered) { mutableIntStateOf(-1) }
+    val current by remember(lyrics, position, timed) {
         derivedStateOf {
             if (timed) lyrics.lines.indexOfLast { it.startMs?.let { start -> start <= position.value } == true }
             else -1
         }
     }
-    if (current >= 0) LaunchedEffect(current, centered) {
-        val target = if (centered) current else (current - 1).coerceAtLeast(0)
-        if (!followed || !playback.playing || abs(list.firstVisibleItemIndex - target) > 3) list.scrollToItem(target)
-        else list.animateScrollToItem(target)
-        followed = true
+    LaunchedEffect(lyrics, current, centered) {
+        val previous = previousLyric
+        previousLyric = current
+        if (current < 0) return@LaunchedEffect
+
+        if (centered) {
+            val alreadyVisible = list.layoutInfo.visibleItemsInfo.any { it.index == current }
+            if (!alreadyVisible) list.scrollToItem(current)
+
+            val layout = list.layoutInfo
+            val line = layout.visibleItemsInfo.firstOrNull { it.index == current } ?: return@LaunchedEffect
+            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+            val distance = line.offset + line.size / 2f - viewportCenter
+            if (alreadyVisible && playback.playing && previous >= 0 && abs(current - previous) <= 2) {
+                list.animateScrollBy(distance, tween(420, easing = FastOutSlowInEasing))
+            } else {
+                list.scrollBy(distance)
+            }
+        } else {
+            val target = (current - 1).coerceAtLeast(0)
+            if (previous < 0 || !playback.playing || abs(list.firstVisibleItemIndex - target) > 3) list.scrollToItem(target)
+            else list.animateScrollToItem(target)
+        }
     }
     val style = MaterialTheme.typography.titleLarge.copy(fontSize = if (timed) 26.sp else 23.sp,
         lineHeight = if (timed) 34.sp else 31.sp, fontWeight = FontWeight.Bold)
     val edges = if (centered) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.16f to Color.Black,
-                0.84f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.08f to Color.Black,
+                0.92f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
         } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val lead = if (centered) maxHeight * 0.36f else 13.dp
-        val tail = if (centered) maxHeight * 0.53f else 32.dp
+        val lead = if (centered) maxHeight * 0.5f else 13.dp
+        val tail = if (centered) lead else 32.dp
         LazyColumn(Modifier.fillMaxSize().then(edges), state = list,
             contentPadding = PaddingValues(start = ScreenSide, end = ScreenSide, top = lead, bottom = tail),
             verticalArrangement = Arrangement.spacedBy(if (centered) 12.dp else 8.dp)) {
             itemsIndexed(lyrics.lines) { index, line ->
                 val active = index == current
                 val foreground = when {
+                    centered && active -> colors.onSurface
+                    centered && current >= 0 -> colors.onSurface.copy(alpha =
+                        if (abs(index - current) == 1) 0.84f else 0.69f)
                     active -> colors.primary
-                    centered && current >= 0 -> colors.onSurfaceVariant.copy(alpha =
-                        if (abs(index - current) == 1) 0.72f else 0.49f)
                     index < current -> colors.onSurfaceVariant.copy(alpha = 0.64f)
                     timed && current >= 0 -> colors.onSurfaceVariant
                     else -> colors.onSurface
@@ -387,10 +409,9 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
                 Row(Modifier.fillMaxWidth().then(seek).then(cue).padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (centered) {
-                        val color by animateColorAsState(foreground, tween(240), label = "Lyric emphasis")
-                        val scale by animateFloatAsState(if (active || current < 0) 1f else 0.95f, tween(260),
-                            label = "Lyric scale")
-                        Text(line.text, Modifier.weight(1f).graphicsLayer { scaleX = scale; scaleY = scale },
+                        val color by animateColorAsState(foreground, tween(420, easing = FastOutSlowInEasing),
+                            label = "Lyric emphasis")
+                        Text(line.text, Modifier.weight(1f),
                             style = style, color = color, textAlign = TextAlign.Center)
                     } else {
                         if (timed) Box(Modifier.padding(top = 4.dp).size(width = 3.dp, height = 26.dp)

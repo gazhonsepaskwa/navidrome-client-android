@@ -298,12 +298,13 @@ private fun Timeline(model: GrooveModel, playback: Playback) {
 }
 
 @Composable
-internal fun livePosition(model: GrooveModel, playback: Playback, tick: Boolean = true): State<Long> {
+internal fun livePosition(model: GrooveModel, playback: Playback, tick: Boolean = true, intervalMs: Long = 450): State<Long> {
     val ink = LocalInk.current
-    return produceState(playback.position, playback.current?.id, playback.index, playback.playing, playback.position, ink, tick) {
+    return produceState(playback.position,
+        playback.current?.id, playback.index, playback.playing, playback.position, ink, tick, intervalMs) {
         value = model.position()
         while (playback.playing && tick) {
-            delay(if (ink) 10_000 else 450)
+            delay(if (ink) 10_000 else intervalMs)
             value = model.position()
         }
     }
