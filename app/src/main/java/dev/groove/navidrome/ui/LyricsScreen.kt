@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +85,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.abs
+
+private const val LyricTransitionMillis = 420
 
 @Composable
 internal fun LyricsScreen(model: GrooveModel, api: Subsonic, playback: Playback, back: () -> Unit) {
@@ -366,7 +370,7 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
             val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
             val distance = line.offset + line.size / 2f - viewportCenter
             if (alreadyVisible && playback.playing && previous >= 0 && abs(current - previous) <= 2) {
-                list.animateScrollBy(distance, tween(420, easing = FastOutSlowInEasing))
+                list.animateScrollBy(distance, tween(LyricTransitionMillis, easing = FastOutSlowInEasing))
             } else {
                 list.scrollBy(distance)
             }
@@ -378,6 +382,7 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
     }
     val style = MaterialTheme.typography.titleLarge.copy(fontSize = if (timed) 26.sp else 23.sp,
         lineHeight = if (timed) 34.sp else 31.sp, fontWeight = FontWeight.Bold)
+    val muted = lerp(colors.onSurface, Color.Gray, 0.7f)
     val edges = if (centered) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
@@ -393,10 +398,8 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
             itemsIndexed(lyrics.lines) { index, line ->
                 val active = index == current
                 val foreground = when {
-                    centered && active -> colors.onSurface
-                    centered && current >= 0 -> colors.onSurface.copy(alpha =
-                        if (abs(index - current) == 1) 0.84f else 0.69f)
                     active -> colors.primary
+                    centered && current >= 0 -> muted.copy(alpha = if (abs(index - current) == 1) 1f else 0.84f)
                     index < current -> colors.onSurfaceVariant.copy(alpha = 0.64f)
                     timed && current >= 0 -> colors.onSurfaceVariant
                     else -> colors.onSurface
@@ -409,9 +412,15 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
                 Row(Modifier.fillMaxWidth().then(seek).then(cue).padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (centered) {
-                        val color by animateColorAsState(foreground, tween(420, easing = FastOutSlowInEasing),
+                        val color by animateColorAsState(foreground,
+                            tween(LyricTransitionMillis, easing = FastOutSlowInEasing),
                             label = "Lyric emphasis")
-                        Text(line.text, Modifier.weight(1f),
+                        val scale by animateFloatAsState(if (active || current < 0) 1f else 0.9f,
+                            tween(LyricTransitionMillis, easing = FastOutSlowInEasing), label = "Lyric size")
+                        Text(line.text, Modifier.weight(1f).graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        },
                             style = style, color = color, textAlign = TextAlign.Center)
                     } else {
                         if (timed) Box(Modifier.padding(top = 4.dp).size(width = 3.dp, height = 26.dp)
