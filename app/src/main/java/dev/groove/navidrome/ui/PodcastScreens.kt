@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -347,8 +348,9 @@ private fun EpisodeList(model: GrooveModel, server: Server, cover: String?, epis
         else item { SectionHeader("Episodes", Modifier.padding(vertical = 10.dp)) }
         items(episodes.distinctBy(Track::id), key = Track::id) { episode ->
             val position = positions[episode.id] ?: 0L
+            val played = position == -1L
             val detail = when {
-                position == -1L -> "Played"
+                played -> "Played"
                 position >= 1000L -> "Resume at ${formatTime(position)}"
                 episode.duration > 0 -> formatTime(episode.duration * 1000L)
                 else -> ""
@@ -359,7 +361,8 @@ private fun EpisodeList(model: GrooveModel, server: Server, cover: String?, epis
             TrackRow(episode, {
                 if (!current) model.play(listOf(episode))
                 else if (!playback.playWhenReady) model.togglePlayback()
-            }, { more(episode) }, active = current, subtitle = subtitle)
+            }, { more(episode) }, modifier = if (played) Modifier.alpha(0.86f) else Modifier,
+                active = current, subtitle = subtitle)
         }
     }
 }
