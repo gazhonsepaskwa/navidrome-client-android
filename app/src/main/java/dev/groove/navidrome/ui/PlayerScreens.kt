@@ -316,7 +316,8 @@ private fun SleepTimerDialog(model: GrooveModel, timer: SleepTimer, close: () ->
 
 @Composable
 private fun Timeline(model: GrooveModel, playback: Playback) {
-    val position by livePosition(model, playback)
+    val intervalMs = if (LocalInk.current) 1_000L else 450L
+    val position by livePosition(model, playback, intervalMs)
     var preview by remember(playback.current?.id) { mutableStateOf<Float?>(null) }
     val duration = playback.duration
     val end = duration.coerceAtLeast(1).toFloat()
@@ -338,13 +339,12 @@ private fun Timeline(model: GrooveModel, playback: Playback) {
 }
 
 @Composable
-internal fun livePosition(model: GrooveModel, playback: Playback, tick: Boolean = true, intervalMs: Long = 450): State<Long> {
-    val ink = LocalInk.current
+internal fun livePosition(model: GrooveModel, playback: Playback, intervalMs: Long, tick: Boolean = true): State<Long> {
     return produceState(playback.position,
-        playback.current?.id, playback.index, playback.playing, playback.position, ink, tick, intervalMs) {
+        playback.current?.id, playback.index, playback.playing, playback.position, tick, intervalMs) {
         value = model.position()
         while (playback.playing && tick) {
-            delay(if (ink) 10_000 else intervalMs)
+            delay(intervalMs)
             value = model.position()
         }
     }

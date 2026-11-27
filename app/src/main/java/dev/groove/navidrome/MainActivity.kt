@@ -74,7 +74,7 @@ private class GrooveMotionScale(activity: MainActivity) : MotionDurationScale, D
     private var systemScale by mutableFloatStateOf(readSystemScale())
     private var ink by mutableStateOf(activity.groove.settings.preferences.value.theme == ThemeMode.Ink)
 
-    override val scaleFactor: Float get() = if (ink) 0f else systemScale
+    override val scaleFactor: Float get() = if (ink) systemScale * 0.5f else systemScale
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {

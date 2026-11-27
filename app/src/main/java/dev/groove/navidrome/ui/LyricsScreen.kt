@@ -353,9 +353,9 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
     val ink = LocalInk.current
     val list = rememberLazyListState()
     val colors = MaterialTheme.colorScheme
-    val timed = lyrics.synced && !ink
+    val timed = lyrics.synced
     val centered = inArtwork && timed
-    val position = livePosition(model, playback, tick = timed, intervalMs = if (centered) 80 else 450)
+    val position = livePosition(model, playback, intervalMs = if (centered) 80 else 450, tick = timed)
     var previousLyric by remember(lyrics, centered) { mutableIntStateOf(-1) }
     val current by remember(lyrics, position, timed) {
         derivedStateOf {
@@ -363,7 +363,7 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
             else -1
         }
     }
-    LaunchedEffect(lyrics, current, centered) {
+    LaunchedEffect(lyrics, current, centered, ink) {
         val previous = previousLyric
         previousLyric = current
         if (current < 0) return@LaunchedEffect
@@ -383,14 +383,14 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
             }
         } else {
             val target = (current - 1).coerceAtLeast(0)
-            if (previous < 0 || !playback.playing || abs(list.firstVisibleItemIndex - target) > 3) list.scrollToItem(target)
+            if (ink || previous < 0 || !playback.playing || abs(list.firstVisibleItemIndex - target) > 3) list.scrollToItem(target)
             else list.animateScrollToItem(target)
         }
     }
     val style = MaterialTheme.typography.titleLarge.copy(fontSize = if (timed) 26.sp else 23.sp,
         lineHeight = if (timed) 34.sp else 31.sp, fontWeight = FontWeight.Bold)
     val muted = lerp(colors.onSurface, Color.Gray, 0.7f)
-    val edges = if (centered) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    val edges = if (centered && !ink) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.08f to Color.Black,
@@ -419,16 +419,18 @@ private fun LyricLines(model: GrooveModel, playback: Playback, lyrics: Lyrics, i
                 Row(Modifier.fillMaxWidth().then(seek).then(cue).padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (centered) {
-                        val color by animateColorAsState(foreground,
-                            tween(LyricTransitionMillis, easing = FastOutSlowInEasing),
-                            label = "Lyric emphasis")
-                        val scale by animateFloatAsState(if (active || current < 0) 1f else 0.9f,
-                            tween(LyricTransitionMillis, easing = FastOutSlowInEasing), label = "Lyric size")
-                        Text(line.text, Modifier.weight(1f).graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        },
-                            style = style, color = color, textAlign = TextAlign.Center)
+                        if (ink) {
+                            Text(line.text, Modifier.weight(1f), style = style, color = foreground, textAlign = TextAlign.Center)
+                        } else {
+                            val color by animateColorAsState(foreground,
+                                tween(LyricTransitionMillis, easing = FastOutSlowInEasing), label = "Lyric emphasis")
+                            val scale by animateFloatAsState(if (active || current < 0) 1f else 0.9f,
+                                tween(LyricTransitionMillis, easing = FastOutSlowInEasing), label = "Lyric size")
+                            Text(line.text, Modifier.weight(1f).graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }, style = style, color = color, textAlign = TextAlign.Center)
+                        }
                     } else {
                         if (timed) Box(Modifier.padding(top = 4.dp).size(width = 3.dp, height = 26.dp)
                             .background(if (active) colors.primary else Color.Transparent, RoundedCornerShape(2.dp)))
