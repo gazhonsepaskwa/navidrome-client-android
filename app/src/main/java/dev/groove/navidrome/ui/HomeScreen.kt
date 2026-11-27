@@ -136,8 +136,8 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
                     )
                 }
                 albumShelf(recents, "Jump back in", { navigate("albums/recent") }, openAlbum)
-                albumShelf(additions, "New in your library", { navigate("albums/newest") }, openAlbum)
                 albumShelf(mostPlayed, "Most played", { navigate("albums/frequent") }, openAlbum)
+                albumShelf(additions, "New in your library", { navigate("albums/newest") }, openAlbum)
                 item("browse-all") {
                     OutlinedButton(
                         { navigate("albums/alphabeticalByName") },
