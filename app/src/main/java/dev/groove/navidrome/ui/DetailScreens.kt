@@ -97,6 +97,36 @@ fun AlbumScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit,
 }
 
 @Composable
+internal fun LibraryMixScreen(model: GrooveModel, api: Subsonic, back: () -> Unit, more: (Track) -> Unit) {
+    val (mix, retry) = loadRemote(api, BrowseKeys.libraryMix, load = api::libraryMix)
+    val playback by model.playback.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Library mix", back)
+        when (mix) {
+            Remote.Loading -> Loading()
+            is Remote.Failed -> StateMessage("Couldn’t load Library mix", mix.message, retry)
+            is Remote.Ready -> {
+                val tracks = mix.value
+                if (tracks.isEmpty()) {
+                    StateMessage("No tracks in this mix", retry = retry)
+                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 17.dp)) {
+                    item {
+                        Button({ model.play(tracks) }, Modifier.padding(horizontal = ScreenSide, vertical = 10.dp)) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.padding(end = 6.dp))
+                            Text("Play mix")
+                        }
+                    }
+                    itemsIndexed(tracks) { index, track ->
+                        TrackRow(track, { model.play(tracks, index) }, { more(track) },
+                            active = playback.current?.id == track.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ArtistScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit, navigate: (String) -> Unit) {
     val stars by model.stars.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }

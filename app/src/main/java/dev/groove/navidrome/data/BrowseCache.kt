@@ -39,6 +39,7 @@ internal object BrowseKeys {
     val playlists = BrowseKey<List<Playlist>>("playlists")
     val genres = BrowseKey<List<String>>("genres")
     val favorites = BrowseKey<SearchResults>("favorites")
+    val libraryMix = BrowseKey<List<Track>>("library-mix")
 
     fun shelf(order: String) = BrowseKey<List<Album>>("album-shelf", listOf(order))
     fun album(id: String) = BrowseKey<Collection<Album>>("album", listOf(id))

@@ -288,7 +288,7 @@ sealed interface Remote<out T> {
 
 @Composable
 internal fun <T : Any> loadRemote(
-    api: Subsonic, key: BrowseKey<T>, vararg refreshKeys: Any?, load: suspend () -> T,
+    api: Subsonic, key: BrowseKey<T>, vararg refreshKeys: Any?, load: suspend (T?) -> T,
 ): Pair<Remote<T>, () -> Unit> {
     val entry = remember(api.server, key) { api.server.browseCache.entry(key) }
     val value by entry.value.collectAsStateWithLifecycle()
@@ -297,7 +297,7 @@ internal fun <T : Any> loadRemote(
     LaunchedEffect(entry, api, *refreshKeys, retry) {
         error = null
         try {
-            entry.update { load() }
+            entry.update(load)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             // Keep showing the last result when a background refresh fails.
@@ -310,7 +310,7 @@ internal fun <T : Any> loadRemote(
 
 @Composable
 internal fun <T : Any> RemoteContent(
-    api: Subsonic, key: BrowseKey<T>, vararg refreshKeys: Any?, load: suspend () -> T, content: @Composable (T) -> Unit,
+    api: Subsonic, key: BrowseKey<T>, vararg refreshKeys: Any?, load: suspend (T?) -> T, content: @Composable (T) -> Unit,
 ) {
     val (result, retry) = loadRemote(api, key, *refreshKeys, load = load)
     when (result) {

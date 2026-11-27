@@ -67,6 +67,9 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
             ?.optJSONArray("song").objects(Track::from)
     }
 
+    internal suspend fun libraryMix(cached: List<Track>?): List<Track> =
+        cached?.takeIf { it.isNotEmpty() } ?: randomSongs()
+
     suspend fun artistMix(id: String): List<Track> = coroutineScope {
         val albums = artist(id).albums.shuffled().take(6)
         albums.map { album -> async { album(album.id).tracks.shuffled().take(12) } }

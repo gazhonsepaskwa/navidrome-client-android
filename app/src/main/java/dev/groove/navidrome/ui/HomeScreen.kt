@@ -132,11 +132,11 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
                         is Remote.Ready -> StateMessage("Your library is empty", "Add music to Navidrome and refresh Home.")
                     }
                 }
-                if (picks.isNotEmpty()) item("library-mix") {
+                if (recents.isNotEmpty() || additions.isNotEmpty() || mostPlayed.isNotEmpty()) item("library-mix") {
                     HomeActionCard(
                         "Library mix", "Shuffle tracks from your library",
-                        (mostPlayed + picks).firstOrNull()?.cover,
-                        onClick = model::randomPlay, onPlay = model::randomPlay, playLabel = "Play shuffle mix",
+                        (mostPlayed + recents + additions).firstOrNull()?.cover,
+                        onClick = { navigate("library-mix") }, onPlay = model::playLibraryMix, playLabel = "Play shuffle mix",
                     )
                 }
                 albumShelf(recents, "Jump back in", { navigate("albums/recent") }, openAlbum)

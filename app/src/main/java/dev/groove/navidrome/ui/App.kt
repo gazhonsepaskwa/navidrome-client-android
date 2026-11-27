@@ -284,6 +284,7 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                         "podcasts-server" -> ServerPodcastsScreen(api, back, navigate)
                         "podcast-server" -> ServerPodcastScreen(model, api, id, back, more)
                         "podcast-rss" -> RssPodcastScreen(model, server, id, back, more)
+                        "library-mix" -> LibraryMixScreen(model, api, back, more)
                         "stats" -> ListeningStatsScreen(model, api, back, navigate, more)
                         "history" -> RecentTracksScreen(model, server, back, more)
                         "track" -> TrackDetailsScreen(model, api, id, back)

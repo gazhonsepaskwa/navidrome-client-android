@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.groove.navidrome.data.BrowseKeys
 import dev.groove.navidrome.data.Preferences
 import dev.groove.navidrome.data.PodcastNotifications
 import dev.groove.navidrome.data.ListeningStats
@@ -156,9 +157,10 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
         if (this.server.key == this@GrooveModel.server.value?.key) play(tracks)
     }
 
-    fun randomPlay() = action {
-        val tracks = randomSongs()
-        if (this.server.key == this@GrooveModel.server.value?.key) play(tracks)
+    fun playLibraryMix() = playSelection("No tracks in this mix.") {
+        val mix = server.browseCache.entry(BrowseKeys.libraryMix)
+        mix.update(::libraryMix)
+        mix.value.value.orEmpty()
     }
 
     fun playGenre(genre: String) = playSelection("No tracks in this genre.") { randomSongs(genre) }
