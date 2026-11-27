@@ -28,9 +28,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -40,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,7 +56,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.groove.navidrome.data.Album
@@ -64,13 +72,37 @@ private enum class HomeFeed(val label: String) {
     All("All"), Recent("Recently played"), New("New additions"),
 }
 
+private val HomeShelves = setOf("newest", "recent", "frequent")
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
     var feed by rememberSaveable { mutableStateOf(HomeFeed.All) }
-    var refresh by remember { mutableIntStateOf(0) }
-    val (fresh, retryFresh) = loadRemote(api, BrowseKeys.shelf("newest"), refresh, load = { api.albums("newest", 12) })
-    val (recent, retryRecent) = loadRemote(api, BrowseKeys.shelf("recent"), refresh, load = { api.albums("recent", 12) })
-    val (frequent, _) = loadRemote(api, BrowseKeys.shelf("frequent"), refresh, load = { api.albums("frequent", 12) })
+    var refresh by remember(api.server) { mutableIntStateOf(0) }
+    var pendingShelves by remember(api.server) { mutableStateOf(emptySet<String>()) }
+    var refreshFailed by remember(api.server) { mutableStateOf(false) }
+    val request = refresh
+    fun shelfLoaded(order: String, succeeded: Boolean) {
+        if (request != refresh || order !in pendingShelves) return
+        if (!succeeded) refreshFailed = true
+        pendingShelves -= order
+        if (pendingShelves.isEmpty() && refreshFailed) model.notify("Couldn’t refresh all of Home.")
+    }
+    val refreshHome: () -> Boolean = {
+        if (pendingShelves.isNotEmpty()) false
+        else {
+            refreshFailed = false
+            pendingShelves = HomeShelves
+            refresh++
+            true
+        }
+    }
+    val (fresh, retryFresh) = loadRemote(api, BrowseKeys.shelf("newest"), request,
+        onLoadComplete = { shelfLoaded("newest", it) }, load = { api.albums("newest", 12) })
+    val (recent, retryRecent) = loadRemote(api, BrowseKeys.shelf("recent"), request,
+        onLoadComplete = { shelfLoaded("recent", it) }, load = { api.albums("recent", 12) })
+    val (frequent, _) = loadRemote(api, BrowseKeys.shelf("frequent"), request,
+        onLoadComplete = { shelfLoaded("frequent", it) }, load = { api.albums("frequent", 12) })
     val additions = (fresh as? Remote.Ready)?.value.orEmpty()
     val recents = (recent as? Remote.Ready)?.value.orEmpty()
     val mostPlayed = (frequent as? Remote.Ready)?.value.orEmpty()
@@ -78,12 +110,13 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
     val mixAlbum = mostPlayed.firstOrNull() ?: recents.firstOrNull() ?: additions.firstOrNull()
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val backdrop = if (LocalInk.current) Modifier else Modifier.background(
+    val ink = LocalInk.current
+    val backdrop = if (ink) Modifier else Modifier.background(
         Brush.verticalGradient(listOf(colors.primaryContainer, colors.background), endY = with(density) { 365.dp.toPx() }),
     )
     val openAlbum: (Album) -> Unit = { navigate("album/${it.id}") }
 
-    LazyColumn(Modifier.fillMaxSize().then(backdrop), contentPadding = PaddingValues(bottom = 16.dp)) {
+    val rows: LazyListScope.() -> Unit = {
         item("home-header") {
             Row(
                 Modifier.fillMaxWidth().padding(start = ScreenSide, end = 10.dp, top = 8.dp),
@@ -92,7 +125,6 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
             ) {
                 GrooveMark(Modifier.size(29.dp))
                 Text("Groove", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton({ refresh++ }) { Icon(Icons.Rounded.Refresh, "Refresh home") }
                 IconButton({ navigate("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
             }
             LazyRow(
@@ -171,6 +203,35 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
         item("listening-stats") {
             ListeningStatsCard(mostPlayed.firstOrNull()) { navigate("stats") }
         }
+    }
+    val refreshing = pendingShelves.isNotEmpty()
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { refreshHome() },
+        modifier = Modifier.fillMaxSize().then(backdrop).semantics {
+            customActions = listOf(CustomAccessibilityAction("Refresh home", refreshHome))
+        },
+        state = pullState,
+        indicator = {
+            if (!ink) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
+                )
+            } else if (refreshing) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    shape = CircleShape, color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outline),
+                ) {
+                    Text("Refreshing…", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        },
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp), content = rows)
     }
 }
 
