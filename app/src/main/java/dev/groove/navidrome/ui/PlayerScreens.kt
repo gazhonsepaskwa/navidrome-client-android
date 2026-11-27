@@ -140,20 +140,22 @@ internal fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Un
                             tint = if (repeatOne || repeatAll) colors.primary else colors.onSurfaceVariant)
                     }
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                ) {
-                    if (!track.isEpisode) FilterChip(false, { navigate("lyrics") }, { Text("Lyrics") },
-                        leadingIcon = { Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp)) })
-                    FilterChip(false, { navigate("queue") }, { Text("Queue") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(18.dp)) })
-                    FilterChip(timer != SleepTimer.Off, { showTimer = true }, { Text("Sleep") },
-                        leadingIcon = { Icon(Icons.Rounded.Bedtime, "Sleep timer", Modifier.size(18.dp)) })
-                    FilterChip(preferences.speed != 1f, { showSpeed = true }, { Text(speedLabel(preferences.speed)) })
-                    FilterChip(preferences.pitchSemitones != 0, { showPitch = true }, {
-                        Text(if (preferences.pitchSemitones == 0) "Pitch" else "Pitch ${signedPitch(preferences.pitchSemitones)}")
-                    })
+                Column {
+                    val centeredChips = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = centeredChips) {
+                        if (!track.isEpisode) FilterChip(false, { navigate("lyrics") }, { Text("Lyrics") },
+                            leadingIcon = { Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp)) })
+                        FilterChip(false, { navigate("queue") }, { Text("Queue") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(18.dp)) })
+                        FilterChip(timer != SleepTimer.Off, { showTimer = true }, { Text("Sleep") },
+                            leadingIcon = { Icon(Icons.Rounded.Bedtime, "Sleep timer", Modifier.size(18.dp)) })
+                    }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = centeredChips) {
+                        FilterChip(preferences.speed != 1f, { showSpeed = true }, { Text(speedLabel(preferences.speed)) })
+                        FilterChip(preferences.pitchSemitones != 0, { showPitch = true }, {
+                            Text(if (preferences.pitchSemitones == 0) "Pitch" else "Pitch ${signedPitch(preferences.pitchSemitones)}")
+                        })
+                    }
                 }
             }
         }
