@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -73,9 +74,8 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
     val additions = (fresh as? Remote.Ready)?.value.orEmpty()
     val recents = (recent as? Remote.Ready)?.value.orEmpty()
     val mostPlayed = (frequent as? Remote.Ready)?.value.orEmpty()
-    val picks = remember(recents, additions, mostPlayed) {
-        (recents + additions + mostPlayed).distinctBy(Album::id).take(4)
-    }
+    val picks = remember(recents) { recents.distinctBy(Album::id).take(6) }
+    val mixAlbum = mostPlayed.firstOrNull() ?: recents.firstOrNull() ?: additions.firstOrNull()
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val backdrop = if (LocalInk.current) Modifier else Modifier.background(
@@ -119,19 +119,19 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
         when (feed) {
             HomeFeed.All -> {
                 item("quick-picks") {
-                    QuickPicks(picks, { navigate("favorites") }, { navigate("downloads") }, { navigate("history") }, openAlbum)
+                    QuickPicks(picks, { navigate("favorites") }, { navigate("downloads") }, openAlbum)
                 }
-                if (picks.isEmpty()) item("home-state") {
+                if (mixAlbum == null) item("home-state") {
                     when (fresh) {
                         Remote.Loading -> Loading()
                         is Remote.Failed -> StateMessage("Couldn’t load Home", fresh.message, retryFresh)
                         is Remote.Ready -> StateMessage("Your library is empty", "Add music to Navidrome and refresh Home.")
                     }
                 }
-                if (recents.isNotEmpty() || additions.isNotEmpty() || mostPlayed.isNotEmpty()) item("library-mix") {
+                if (mixAlbum != null) item("library-mix") {
                     HomeActionCard(
                         "Library mix", "Shuffle tracks from your library",
-                        (mostPlayed + recents + additions).firstOrNull()?.cover,
+                        mixAlbum.cover,
                         onClick = { navigate("library-mix") }, onPlay = model::playLibraryMix, playLabel = "Play shuffle mix",
                     )
                 }
@@ -201,8 +201,7 @@ private fun ListeningStatsCard(topAlbum: Album?, open: () -> Unit) {
 }
 
 @Composable
-private fun QuickPicks(albums: List<Album>, favorites: () -> Unit, downloads: () -> Unit, history: () -> Unit,
-    open: (Album) -> Unit) {
+private fun QuickPicks(albums: List<Album>, favorites: () -> Unit, downloads: () -> Unit, open: (Album) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = ScreenSide), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             PickTile("Favorites", Icons.Rounded.Favorite, null, Modifier.weight(1f), favorites)
@@ -213,7 +212,7 @@ private fun QuickPicks(albums: List<Album>, favorites: () -> Unit, downloads: ()
                 for (album in pair) {
                     PickTile(album.title, Icons.Rounded.Album, album.cover, Modifier.weight(1f)) { open(album) }
                 }
-                if (pair.size == 1) PickTile("Track history", Icons.Rounded.History, null, Modifier.weight(1f), history)
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
