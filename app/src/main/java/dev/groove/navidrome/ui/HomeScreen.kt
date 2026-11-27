@@ -116,10 +116,6 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
             }
         }
 
-        item("listening-stats") {
-            ListeningStatsCard(mostPlayed.firstOrNull()) { navigate("stats") }
-        }
-
         when (feed) {
             HomeFeed.All -> {
                 item("quick-picks") {
@@ -171,6 +167,10 @@ fun HomeScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
                 albumFeed(fresh, retryFresh, "Recently added albums", "No albums yet", openAlbum,
                     skipFirst = true)
             }
+        }
+
+        item("listening-stats") {
+            ListeningStatsCard(mostPlayed.firstOrNull()) { navigate("stats") }
         }
     }
 }
