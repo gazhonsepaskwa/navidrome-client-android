@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -192,10 +193,16 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: (() -> U
 }
 
 @Composable
-fun TextRows(title: String, subtitle: String, modifier: Modifier = Modifier, active: Boolean = false) {
+fun TextRows(title: String, subtitle: String, modifier: Modifier = Modifier, active: Boolean = false,
+    dimmed: Boolean = false) {
     val colors = MaterialTheme.colorScheme
+    val titleColor = when {
+        dimmed -> colors.onSurface.copy(alpha = 0.70f)
+        active -> colors.primary
+        else -> colors.onSurface
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, color = if (active) colors.primary else colors.onSurface, style = MaterialTheme.typography.titleMedium,
+        Text(title, color = titleColor, style = MaterialTheme.typography.titleMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textDecoration = if (active && LocalInk.current)
                 androidx.compose.ui.text.style.TextDecoration.Underline else null)
         if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
@@ -207,7 +214,8 @@ fun TextRows(title: String, subtitle: String, modifier: Modifier = Modifier, act
 fun TrackRow(
     track: Track, onPlay: () -> Unit, onMore: (() -> Unit)?,
     modifier: Modifier = Modifier, active: Boolean = false, subtitle: String = track.artist,
-    index: Int? = null, onPlayNext: (() -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {},
+    index: Int? = null, onPlayNext: (() -> Unit)? = null, dimmed: Boolean = false,
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val row: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
@@ -219,8 +227,11 @@ fun TrackRow(
             if (index != null) {
                 Text(index.toString(), Modifier.size(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium)
-            } else Cover(track.cover, Modifier.size(46.dp), 160, RoundedCornerShape(8.dp))
-            TextRows(track.title, subtitle, Modifier.weight(1f), active)
+            } else {
+                val artwork = Modifier.size(46.dp)
+                Cover(track.cover, if (dimmed) artwork.alpha(0.50f) else artwork, 160, RoundedCornerShape(8.dp))
+            }
+            TextRows(track.title, subtitle, Modifier.weight(1f), active, dimmed)
             trailing()
             if (onMore != null) IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options for ${track.title}") }
         }

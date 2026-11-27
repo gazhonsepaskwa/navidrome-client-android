@@ -152,13 +152,19 @@ class PodcastStore(
         }
     }
 
-    fun position(server: Server, track: Track): Long = positions.getLong(key(server, track.id), 0L)
+    fun position(server: Server, track: Track): Long =
+        episodePosition(track, positions.getLong(key(server, track.id), 0L))
 
     fun savePosition(server: Server, track: Track, position: Long) {
-        if (!track.isEpisode || position(server, track) == position) return
-        positions.edit { putLong(key(server, track.id), position) }
+        if (!track.isEpisode) return
+        val saved = episodePosition(track, position)
+        if (position(server, track) == saved) return
+        positions.edit { putLong(key(server, track.id), saved) }
         _positionRevision.update { it + 1 }
     }
+
+    private fun episodePosition(track: Track, position: Long): Long =
+        if (track.isEpisode && track.duration > 0 && position >= track.duration * 1000L) -1L else position
 
     private suspend fun save(server: Server, show: PodcastShow, existingOnly: Boolean = false,
         reportNew: Boolean = false) {
