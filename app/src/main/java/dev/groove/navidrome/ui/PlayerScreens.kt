@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,7 +79,8 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Unit, navigate: (String) -> Unit, more: (Track) -> Unit) {
+internal fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Unit,
+    navigate: (String) -> Unit, more: (Track) -> Unit) {
     val track = playback.current
     val preferences by model.preferences.collectAsStateWithLifecycle()
     val timer by model.sleepTimer.collectAsStateWithLifecycle()
@@ -103,7 +106,7 @@ fun PlayerScreen(model: GrooveModel, playback: Playback, back: () -> Unit, navig
                         Text(track.title, style = MaterialTheme.typography.headlineMedium)
                         Text(track.artist, Modifier.padding(top = 4.dp), color = colors.onSurfaceVariant)
                     }
-                    if (track.episodeUrl == null) IconButton({ model.favorite("id", track.id, !starred) }) {
+                    if (track.onNavidrome) IconButton({ model.favorite("id", track.id, !starred) }) {
                         Icon(if (starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             if (starred) "Remove from favorites" else "Add to favorites",
                             tint = if (starred) colors.primary else colors.onSurface)
@@ -254,8 +257,11 @@ private fun Timeline(model: GrooveModel, playback: Playback) {
     val end = duration.coerceAtLeast(1).toFloat()
     val value = (preview ?: position.toFloat()).coerceIn(0f, end)
     Column {
-        Slider(value, { preview = it }, valueRange = 0f..end, enabled = duration > 0,
-            onValueChangeFinished = { preview?.let { model.seek(it.toLong()) }; preview = null })
+        Slider(value, { preview = it }, Modifier.semantics { contentDescription = "Playback position" },
+            valueRange = 0f..end, enabled = duration > 0, onValueChangeFinished = {
+                preview?.let { model.seek(it.toLong()) }
+                preview = null
+            })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(formatTime(value.toLong()), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -292,7 +298,7 @@ fun QueueScreen(model: GrooveModel, playback: Playback, back: () -> Unit) {
                     DropdownMenuItem({ Text("Save queue as playlist") }, {
                         options = false
                         save = true
-                    }, enabled = playback.queue.none { it.episodeUrl != null })
+                    }, enabled = playback.queue.all(Track::onNavidrome))
                     DropdownMenuItem({ Text("Keep only current track") }, {
                         options = false
                         keepCurrent = true

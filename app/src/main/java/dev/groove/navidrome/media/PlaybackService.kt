@@ -32,6 +32,7 @@ import kotlin.math.pow
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService(), Player.Listener {
+    private data class QueuePosition(val ids: List<String>, val index: Int, val position: Long)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaLibrarySession
@@ -48,6 +49,13 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
     private var lastSave = 0L
     private var announced = false
     private var scrobbled = false
+    private var applyingQueue = false
+    private var localQueue = QueuePosition(emptyList(), 0, 0)
+    private var lastRemoteWrite = localQueue
+    private var lastRemoteWriteAt = 0L
+    private var queueCanSync = true
+    private var queueRevision = 0
+    private val syncedBookmarks = mutableMapOf<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -80,6 +88,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
                 }
             }
         }
+        scope.launch { groove.refreshSharedQueue.collectLatest { loadSharedQueue() } }
         scope.launch {
             groove.settings.server.collectLatest { server ->
                 val previous = activeServer
@@ -90,21 +99,28 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
                 if (previous != null) {
                     addListeningTime()
                     submitIfReady()
-                    persist()
+                    persist(publishProgress = true)
                     groove.sleepTimer.value = SleepTimer.Off
                 }
                 activeServer = null
                 player.stop()
                 player.clearMediaItems()
                 activeServer = server
+                syncedBookmarks.clear()
+                localQueue = QueuePosition(emptyList(), 0, 0)
+                lastRemoteWrite = localQueue
+                queueCanSync = true
+                lastRemoteWriteAt = 0L
                 if (server != null) {
+                    groove.playbackSync.resumePending(server)
                     groove.offline.loaded.await()
                     val saved = withContext(Dispatchers.IO) { groove.queue.restore(server) }
                     if (saved != null && player.mediaItemCount == 0) {
                         player.shuffleModeEnabled = saved.shuffle
                         player.repeatMode = saved.repeat
-                        player.setMediaItems(saved.tracks.map { groove.item(server, it) }, saved.index, saved.position)
+                        applyQueue(server, saved.tracks, saved.index, saved.position)
                     }
+                    groove.refreshSharedQueue.tryEmit(Unit)
                 }
                 session.notifyChildrenChanged(CarLibrary.ROOT, if (server == null) 0 else CarLibrary.ROOT_CHILDREN, null)
             }
@@ -137,12 +153,13 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
                     delay(2_000)
                     addListeningTime()
                     submitIfReady()
-                    if (SystemClock.elapsedRealtime() - lastSave >= 10_000) persist()
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastSave >= 10_000) persist(publishProgress = now - lastRemoteWriteAt >= 30_000)
                 }
             }
         } else {
             submitIfReady()
-            persist()
+            persist(publishProgress = true)
         }
     }
 
@@ -158,7 +175,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         val completed = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
         if (completed || oldPosition.mediaItem != newPosition.mediaItem) {
             val position = if (completed) -1L else oldPosition.positionMs.coerceAtLeast(0L)
-            groove.podcasts.savePosition(server, previous, position)
+            recordEpisode(server, previous, position, publish = true)
         }
     }
 
@@ -175,7 +192,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         addListeningTime()
         submitIfReady()
         if (startedAt != 0L) activeServer?.let { server ->
-            activeTrack?.takeIf { it.isEpisode }?.let { groove.podcasts.savePosition(server, it, -1L) }
+            activeTrack?.takeIf { it.isEpisode }?.let { recordEpisode(server, it, -1L, publish = true) }
         }
         // Replaying the last item can seek to its start without a media-item transition.
         resetListeningTime()
@@ -214,7 +231,9 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.contains(Player.EVENT_TIMELINE_CHANGED)) updateListeningDuration()
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) persist()
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) {
+            persist(publishProgress = events.contains(Player.EVENT_POSITION_DISCONTINUITY))
+        }
     }
 
     private fun addListeningTime() {
@@ -248,9 +267,9 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         updateListeningDuration()
         if (startedAt == 0L) {
             startedAt = System.currentTimeMillis()
-            if (track.episodeUrl == null) activeServer?.let { groove.history.record(it, track, startedAt) }
+            if (track.onNavidrome) activeServer?.let { groove.history.record(it, track, startedAt) }
         }
-        if (track.episodeUrl != null) return
+        if (!track.onNavidrome) return
         if (announced || !groove.settings.preferences.value.scrobble) return
         val server = activeServer ?: return
         val time = startedAt
@@ -266,7 +285,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
 
     private fun submitIfReady() {
         val track = activeTrack ?: return
-        if (track.episodeUrl != null) return
+        if (!track.onNavidrome) return
         val durationMs = if (track.duration > 0) track.duration * 1000L else fallbackDurationMs
         val heardHalf = durationMs > 0L && playedMediaMs >= durationMs / 2.0
         if (scrobbled || startedAt == 0L || (!heardHalf && playedMs < 240_000L) ||
@@ -276,22 +295,76 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         scrobbled = true
     }
 
-    private fun persist() {
+    private fun recordEpisode(server: Server, episode: Track, position: Long, publish: Boolean) {
+        groove.podcasts.savePosition(server, episode, position)
+        if (publish && episode.onNavidrome && syncedBookmarks[episode.id] != position) {
+            groove.playbackSync.writeBookmark(server, episode, position, episode.duration * 1000L)
+            syncedBookmarks[episode.id] = position
+        }
+    }
+
+    private fun persist(publishProgress: Boolean = false) {
         val server = activeServer ?: return
         val episode = activeTrack?.takeIf {
             startedAt != 0L && it.isEpisode && player.currentMediaItem?.mediaId == "track:${it.id}"
         }
-        if (episode != null) groove.podcasts.savePosition(server, episode, player.currentPosition.coerceAtLeast(0L))
+        if (episode != null) recordEpisode(server, episode, player.currentPosition.coerceAtLeast(0L), publishProgress)
         val tracks = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).track() }
         groove.queue.save(server, SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition,
             player.shuffleModeEnabled, player.repeatMode))
-        lastSave = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastSave = now
+        val previous = localQueue
+        val current = QueuePosition(tracks.map(Track::id), player.currentMediaItemIndex.coerceAtLeast(0),
+            player.currentPosition.coerceAtLeast(0L))
+        val changed = current.ids != previous.ids || current.index != previous.index
+        val wasShareable = queueCanSync
+        queueCanSync = tracks.size == player.mediaItemCount && tracks.all(Track::onNavidrome)
+        localQueue = current
+        if (current != previous) queueRevision++
+        if (!applyingQueue && queueCanSync && (current.ids.isNotEmpty() || wasShareable && previous.ids.isNotEmpty()) &&
+            (changed || publishProgress) && current != lastRemoteWrite) {
+            groove.playbackSync.writeQueue(server, current.ids, current.index, current.position)
+            lastRemoteWrite = current
+            lastRemoteWriteAt = now
+        }
+    }
+
+    private fun applyQueue(server: Server, tracks: List<Track>, index: Int, position: Long) {
+        applyingQueue = true
+        try {
+            if (tracks.isEmpty()) player.clearMediaItems()
+            else player.setMediaItems(tracks.map { groove.item(server, it) }, index, position)
+            localQueue = QueuePosition(tracks.map(Track::id), index, position)
+            lastRemoteWrite = localQueue
+            queueCanSync = tracks.all(Track::onNavidrome)
+        } finally { applyingQueue = false }
+    }
+
+    private suspend fun loadSharedQueue() {
+        val server = activeServer ?: return
+        val sync = groove.playbackSync
+        if (player.playWhenReady || !queueCanSync || sync.queuePending(server)) return
+        val revision = queueRevision
+        val remote = try {
+            groove.api(server).playQueue()
+        } catch (_: java.io.IOException) {
+            return
+        }
+        if (activeServer !== server || player.playWhenReady || queueRevision != revision || sync.queuePending(server)) return
+        if (remote.tracks.isNotEmpty() || sync.knowsQueue(server)) {
+            sync.recordRemoteQueue(server)
+            val target = QueuePosition(remote.tracks.map(Track::id), remote.index, remote.position)
+            if (target != localQueue) applyQueue(server, remote.tracks, remote.index, remote.position)
+        } else if (localQueue.ids.isNotEmpty()) {
+            sync.writeQueue(server, localQueue.ids, localQueue.index, localQueue.position)
+        }
     }
 
     override fun onDestroy() {
         addListeningTime()
         submitIfReady()
-        persist()
+        persist(publishProgress = true)
         scope.cancel()
         session.release()
         player.release()

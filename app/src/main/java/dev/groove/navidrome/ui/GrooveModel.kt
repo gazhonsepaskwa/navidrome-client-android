@@ -13,6 +13,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.groove.navidrome.data.Preferences
+import dev.groove.navidrome.data.PodcastNotifications
 import dev.groove.navidrome.data.ListeningStats
 import dev.groove.navidrome.data.Server
 import dev.groove.navidrome.data.Subsonic
@@ -29,6 +30,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
@@ -71,6 +74,8 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val playback = _playback.asStateFlow()
     private val alerts = Channel<String>(Channel.BUFFERED)
     val messages = alerts.receiveAsFlow()
+    private val _podcastDestination = MutableStateFlow<Pair<String, String>?>(null)
+    val podcastDestination = _podcastDestination.asStateFlow()
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
     private val _stars = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -84,6 +89,10 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     private var controller: MediaController? = null
 
     init {
+        viewModelScope.launch {
+            combine(server, preferences) { connected, prefs -> connected != null && prefs.podcastNotifications }
+                .distinctUntilChanged().collect { PodcastNotifications.schedule(app, it) }
+        }
         viewModelScope.launch {
             try {
                 controller = controllerFuture.await().also {
@@ -137,6 +146,8 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
 
     fun clearConnectionError() { _connectionError.value = null }
+    fun openPodcast(account: String, show: String) { _podcastDestination.value = account to show }
+    fun consumePodcastDestination() { _podcastDestination.value = null }
     fun preferences(value: Preferences) = graph.settings.update(value)
     fun refresh() { _revision.value += 1 }
 
@@ -175,7 +186,7 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         val currentServer = server.value ?: return
         val player = ready() ?: return
-        if (tracks.isEmpty()) return
+        if (tracks.isEmpty() || tracks.any { !it.hasAudio }) return
         player.shuffleModeEnabled = shuffle
         val items = tracks.map { graph.item(currentServer, it) }
         if (shuffle) player.setMediaItems(items)
@@ -191,7 +202,7 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     fun enqueue(tracks: List<Track>, next: Boolean = false) {
         val currentServer = server.value ?: return
         val player = ready() ?: return
-        if (tracks.isEmpty()) return
+        if (tracks.isEmpty() || tracks.any { !it.hasAudio }) return
         val items = tracks.map { graph.item(currentServer, it) }
         val index = if (next && player.mediaItemCount > 0) player.currentMediaItemIndex + 1 else player.mediaItemCount
         player.addMediaItems(index, items)
@@ -207,6 +218,26 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
             player.play()
+        }
+    }
+
+    suspend fun refreshEpisodeBookmarks(connected: Server, tracks: List<Track>) {
+        val store = graph.podcasts
+        val local = tracks.filter { it.isEpisode && it.onNavidrome && !graph.playbackSync.bookmarkPending(connected, it.id) }
+            .associateBy(Track::id).mapValues { (_, track) -> track to store.position(connected, track) }
+        if (local.isEmpty()) return
+        val bookmarks = try {
+            graph.api(connected).bookmarks()
+        } catch (_: java.io.IOException) {
+            return
+        }
+        if (server.value !== connected) return
+        for (bookmark in bookmarks) {
+            val (track, before) = local[bookmark.id] ?: continue
+            if (store.position(connected, track) == before && !graph.playbackSync.bookmarkPending(connected, track.id) &&
+                !(playback.value.current?.id == track.id && playback.value.playWhenReady)) {
+                store.savePosition(connected, track, bookmark.position)
+            }
         }
     }
 
@@ -247,7 +278,7 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
     fun saveQueue(name: String) {
         val queue = playback.value.queue
-        if (queue.isEmpty() || queue.any { it.episodeUrl != null }) return
+        if (queue.isEmpty() || queue.any { !it.onNavidrome }) return
         action {
             createPlaylist(name, queue.map(Track::id))
             refresh()
@@ -304,9 +335,10 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
     fun saveOffline(tracks: List<Track>) {
         val activeServer = server.value ?: return
-        if (tracks.isEmpty()) return
+        val downloadable = tracks.filter { it.youtubeAudioId == null }
+        if (downloadable.isEmpty()) return
         try {
-            graph.offline.add(activeServer, tracks)
+            graph.offline.add(activeServer, downloadable)
             notify("Download queued")
         } catch (error: RuntimeException) {
             notify(error.userMessage())
@@ -352,7 +384,9 @@ class GrooveModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        notify("Playback failed. Check your connection, then press play to retry.")
+        if (playback.value.current?.youtubeAudioId != null) {
+            notify("YouTube audio is unavailable. Try again or check the resolver in Settings.")
+        } else notify("Playback failed. Check your connection, then press play to retry.")
     }
 
     private fun ready() = controller.also { if (it == null) notify("Playback is connecting. Try again in a moment.") }

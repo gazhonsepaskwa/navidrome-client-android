@@ -114,13 +114,16 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
     var requestedNotifications by rememberSaveable { mutableStateOf(false) }
-    val downloads: (List<Track>) -> Unit = { tracks ->
-        model.saveOffline(tracks)
-        if (Build.VERSION.SDK_INT >= 33 && !requestedNotifications &&
+    val requestPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestedNotifications = true
             notification.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+    val downloads: (List<Track>) -> Unit = { tracks ->
+        model.saveOffline(tracks)
+        if (!requestedNotifications) requestPermission()
     }
     val snackbar = remember { SnackbarHostState() }
     val navigate: (String) -> Unit = { route ->
@@ -128,11 +131,20 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
     }
     val back: () -> Unit = { history = history.dropLast(1) }
     val route = history.lastOrNull()
-    val full = route == "player" || route == "queue" || route == "connection" || route == "lyrics"
+    val routeType = route?.substringBefore('/')
+    val full = routeType in setOf("player", "queue", "connection", "lyrics")
     val homeTint = route == null && tab == Tab.Home && !LocalInk.current
     val more: (Track) -> Unit = { trackMenu = TrackMenu(it) }
-
     LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(it) } }
+    val podcastDestination by model.podcastDestination.collectAsStateWithLifecycle()
+    LaunchedEffect(podcastDestination, server.key) {
+        val target = podcastDestination ?: return@LaunchedEffect
+        if (target.first == server.key) {
+            tab = Tab.Library
+            history = listOf("podcasts", "podcast-rss/${target.second}")
+        }
+        model.consumePodcastDestination()
+    }
     BackHandler(history.isNotEmpty(), back)
 
     Scaffold(
@@ -144,8 +156,8 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
         bottomBar = {
             if (!full) {
                 Column(Modifier.background(MaterialTheme.colorScheme.background)) {
-                    playback.current?.let {
-                        MiniPlayer(it, playback.playWhenReady, { navigate("player") }, model::togglePlayback,
+                    playback.current?.let { track ->
+                        MiniPlayer(track, playback.playWhenReady, { navigate("player") }, model::togglePlayback,
                             model::next.takeIf { playback.hasNext })
                     }
                     if (LocalInk.current) HorizontalDivider()
@@ -193,14 +205,16 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                     "artists" -> ArtistsScreen(api, back, navigate)
                     "favorites" -> FavoritesScreen(model, api, back, navigate, more)
                     "downloads" -> DownloadsScreen(model, server, back)
-                    "podcasts" -> PodcastsScreen(model, server, back, navigate)
+                    "podcasts" -> PodcastsScreen(model, server, back, navigate) {
+                        if (!requestedNotifications) requestPermission()
+                    }
                     "podcasts-server" -> ServerPodcastsScreen(api, back, navigate)
                     "podcast-server" -> ServerPodcastScreen(model, api, id, back, more)
                     "podcast-rss" -> RssPodcastScreen(model, server, id, back, more)
                     "stats" -> ListeningStatsScreen(model, api, back, navigate, more)
                     "history" -> RecentTracksScreen(model, server, back, more)
                     "track" -> TrackDetailsScreen(model, api, id, back)
-                    "settings" -> SettingsScreen(model, server, back, { navigate("connection") })
+                    "settings" -> SettingsScreen(model, server, back, { navigate("connection") }, requestPermission)
                     "connection" -> ConnectionScreen(model, server, back, back)
                     "player" -> PlayerScreen(model, playback, back, navigate, more)
                     "queue" -> QueueScreen(model, playback, back)
@@ -221,7 +235,8 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
 }
 
 @Composable
-private fun MiniPlayer(track: Track, playing: Boolean, onOpen: () -> Unit, onToggle: () -> Unit, onNext: (() -> Unit)?) {
+private fun MiniPlayer(track: Track, playing: Boolean, onOpen: () -> Unit, onToggle: () -> Unit,
+    onNext: (() -> Unit)?) {
     val shape = RoundedCornerShape(17.dp)
     val colors = MaterialTheme.colorScheme
     Surface(

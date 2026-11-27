@@ -15,22 +15,29 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import dev.groove.navidrome.data.ArtistUpdates
 import dev.groove.navidrome.data.ListeningHistory
 import dev.groove.navidrome.data.MediaAddress
+import dev.groove.navidrome.data.PlaybackSync
 import dev.groove.navidrome.data.PodcastStore
+import dev.groove.navidrome.data.PodcastNotifications
 import dev.groove.navidrome.data.ScrobbleQueue
 import dev.groove.navidrome.data.Server
 import dev.groove.navidrome.data.Settings
 import dev.groove.navidrome.data.Subsonic
 import dev.groove.navidrome.data.Track
+import dev.groove.navidrome.data.YOUTUBE_AUDIO_HOST
+import dev.groove.navidrome.data.YouTubeAudio
 import dev.groove.navidrome.data.podcastArtwork
 import dev.groove.navidrome.data.podcastUrl
+import dev.groove.navidrome.data.youtubeAudioAddress
 import dev.groove.navidrome.media.CoverProvider
 import dev.groove.navidrome.media.OfflineStore
 import dev.groove.navidrome.media.QueueStore
 import dev.groove.navidrome.media.SleepTimer
 import dev.groove.navidrome.media.trackMetadata
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import java.io.File
@@ -55,6 +62,8 @@ class AppGraph(val context: Context) {
     val queue = QueueStore(context)
     val history = ListeningHistory(context)
     val scrobbles by lazy { ScrobbleQueue(context) }
+    internal val playbackSync by lazy { PlaybackSync(context) }
+    internal val refreshSharedQueue = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sleepTimer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
     val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -78,15 +87,27 @@ class AppGraph(val context: Context) {
                 response.newBuilder().request(request).build()
             }
         }.build()
-    private val podcastHttp by lazy {
+    private val publicHttp by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }
-    val podcasts by lazy { PodcastStore(context, podcastHttp) }
+    internal val artistUpdates by lazy { ArtistUpdates(publicHttp) }
+    val podcasts by lazy { PodcastStore(context, publicHttp) { server, show, episodes ->
+        if (settings.server.value === server && settings.preferences.value.podcastNotifications) {
+            PodcastNotifications.post(context, server, show, episodes)
+        }
+    } }
+    private val youtubeHttp by lazy {
+        publicHttp.newBuilder().addInterceptor(YouTubeAudio(publicHttp) { settings.preferences.value.youtubeAudioResolver }).build()
+    }
     val mediaCalls = Call.Factory { request ->
-        val client = if (request.url.host == MediaAddress.HOST) http else podcastHttp
+        val client = when (request.url.host) {
+            MediaAddress.HOST -> http
+            YOUTUBE_AUDIO_HOST -> youtubeHttp
+            else -> publicHttp
+        }
         client.newCall(request)
     }
     val upstream by lazy { OkHttpDataSource.Factory(mediaCalls).setUserAgent("Groove/1.2") }
@@ -104,14 +125,18 @@ class AppGraph(val context: Context) {
         cover?.let { (podcastArtwork(it) ?: MediaAddress.url(server, "cover", it, size)).toString() }
 
     fun audioUrl(server: Server, track: Track, download: Boolean) = track.episodeUrl?.let(::podcastUrl)
+        ?: track.youtubeAudioId?.let(::youtubeAudioAddress)
         ?: if (download) MediaAddress.url(server, "download", track.id)
         else MediaAddress.url(server, "stream", track.id, settings.preferences.value.quality.kbps)
 
-    fun episodeCacheKey(server: Server, track: Track): String? =
-        track.episodeUrl?.let { "${server.key}:${track.id}" }
+    fun episodeCacheKey(server: Server, track: Track): String? = when {
+        track.youtubeAudioId != null -> "${server.key}:youtube:${track.youtubeAudioId}"
+        track.episodeUrl != null -> "${server.key}:${track.id}"
+        else -> null
+    }
 
     fun trackArtwork(server: Server, track: Track): Uri? = track.cover?.let { cover ->
-        if (track.episodeUrl == null) CoverProvider.uri(context, server, cover)
+        if (track.onNavidrome) CoverProvider.uri(context, server, cover)
         else podcastArtwork(cover)?.let { Uri.parse(it.toString()) }
     }
 

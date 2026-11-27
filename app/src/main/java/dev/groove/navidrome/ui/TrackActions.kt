@@ -59,7 +59,7 @@ fun TrackActions(model: GrooveModel, selection: TrackMenu, close: () -> Unit, na
                 TextRows(track.title, track.artist, Modifier.padding(horizontal = ScreenSide, vertical = 12.dp))
                 HorizontalDivider()
             }
-            if (track.episodeUrl == null) item {
+            if (track.onNavidrome) item {
                 MenuAction(if (starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     if (starred) "Remove from favorites" else "Add to favorites") {
                     close()
@@ -74,7 +74,7 @@ fun TrackActions(model: GrooveModel, selection: TrackMenu, close: () -> Unit, na
                     model.playRadio(track)
                 }
             }
-            if (track.episodeUrl == null) {
+            if (track.onNavidrome) {
                 item {
                     MenuAction(Icons.Rounded.Info, "Track details and rating") {
                         close()
@@ -83,7 +83,7 @@ fun TrackActions(model: GrooveModel, selection: TrackMenu, close: () -> Unit, na
                 }
                 item { MenuAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); addToPlaylist(track) } }
             }
-            item {
+            if (track.youtubeAudioId == null || downloaded) item {
                 if (downloaded) MenuAction(Icons.Rounded.Delete, "Remove download") { close(); model.removeOffline(track) }
                 else MenuAction(Icons.Rounded.Download, "Download") { close(); download(track) }
             }

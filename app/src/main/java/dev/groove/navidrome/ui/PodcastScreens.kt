@@ -1,5 +1,6 @@
 package dev.groove.navidrome.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +47,7 @@ import dev.groove.navidrome.data.Subsonic
 import dev.groove.navidrome.data.Track
 import dev.groove.navidrome.data.isPodcastLabel
 import dev.groove.navidrome.data.userMessage
+import dev.groove.navidrome.data.youtubeHandle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -53,15 +55,21 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun PodcastsScreen(model: GrooveModel, server: Server, back: () -> Unit, navigate: (String) -> Unit) {
+fun PodcastsScreen(model: GrooveModel, server: Server, back: () -> Unit, navigate: (String) -> Unit,
+    requestNotifications: () -> Unit) {
     val shows = followedPodcasts(model, server)
-    var add by rememberSaveable { mutableStateOf(false) }
+    var add by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Podcasts", back) { TextButton({ add = true }) { Text("Add RSS feed") } }
+        ScreenHeader("Podcasts", back) { TextButton({ add = "rss" }) { Text("Add RSS feed") } }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
             item {
                 CatalogRow("From Navidrome", "Browse shows in your server library", null, Icons.Rounded.Cloud) {
                     navigate("podcasts-server")
+                }
+            }
+            item {
+                CatalogRow("Link a YouTube channel", "Listen to uploads as audio episodes", null, Icons.Rounded.Podcasts) {
+                    add = "youtube"
                 }
             }
             if (shows == null) item { Loading() }
@@ -69,19 +77,25 @@ fun PodcastsScreen(model: GrooveModel, server: Server, back: () -> Unit, navigat
             else {
                 item { SectionHeader("Followed shows", Modifier.padding(vertical = 12.dp)) }
                 items(shows, key = PodcastShow::id) { show ->
-                    CatalogRow(show.title, if (show.episodes.size == 1) "1 episode" else "${show.episodes.size} episodes",
-                        show.cover, Icons.Rounded.Podcasts) { navigate("podcast-rss/${show.id}") }
+                    val count = when {
+                        show.episodes.size == 1 -> "1 episode"
+                        else -> "${show.episodes.size} episodes"
+                    }
+                    CatalogRow(show.title, count, show.cover, Icons.Rounded.Podcasts) {
+                        navigate("podcast-rss/${show.id}")
+                    }
                 }
             }
         }
     }
-    if (add) AddFeedDialog(model, server, { add = false }) {
+    if (add != null) AddFeedDialog(model, server, youtube = add == "youtube", close = { add = null }) {
         navigate("podcast-rss/${it.id}")
+        if (model.preferences.value.podcastNotifications) requestNotifications()
     }
 }
 
 @Composable
-private fun followedPodcasts(model: GrooveModel, server: Server): List<PodcastShow>? {
+internal fun followedPodcasts(model: GrooveModel, server: Server): List<PodcastShow>? {
     val store = model.graph.podcasts
     val shows by remember(server) { store.shows(server) }.collectAsStateWithLifecycle()
     LaunchedEffect(server, store) { store.loadShows(server) }
@@ -89,20 +103,35 @@ private fun followedPodcasts(model: GrooveModel, server: Server): List<PodcastSh
 }
 
 @Composable
-private fun AddFeedDialog(model: GrooveModel, server: Server, close: () -> Unit, open: (PodcastShow) -> Unit) {
+private fun AddFeedDialog(model: GrooveModel, server: Server, youtube: Boolean, close: () -> Unit,
+    open: (PodcastShow) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
+    var audioFeed by rememberSaveable { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Follow a podcast") },
+        title = { Text(if (youtube) "Link a YouTube channel" else "Follow a podcast") },
         text = {
-            OutlinedTextField(address, { address = it; error = null }, Modifier.fillMaxWidth(),
-                singleLine = true, enabled = !loading, isError = error != null,
-                label = { Text("RSS feed URL") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                supportingText = error?.let { message -> { Text(message) } })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(address, { address = it; error = null }, Modifier.fillMaxWidth(),
+                    singleLine = true, enabled = !loading,
+                    label = { Text(if (youtube) "Channel URL or ID" else "RSS feed URL") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                if (youtube) {
+                    if (youtubeHandle(address) != null) {
+                        OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(),
+                            label = { Text("YouTube Data API key") }, singleLine = true, enabled = !loading,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    }
+                    OutlinedTextField(audioFeed, { audioFeed = it; error = null }, Modifier.fillMaxWidth(),
+                        label = { Text("Creator’s audio RSS feed (optional)") }, singleLine = true, enabled = !loading,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
         },
         dismissButton = { TextButton(close) { Text("Cancel") } },
         confirmButton = {
@@ -111,7 +140,9 @@ private fun AddFeedDialog(model: GrooveModel, server: Server, close: () -> Unit,
                 error = null
                 scope.launch {
                     try {
-                        val show = model.graph.podcasts.follow(server, address)
+                        val store = model.graph.podcasts
+                        val show = if (youtube) store.followYouTube(server, address, apiKey, audioFeed)
+                            else store.follow(server, address)
                         close()
                         open(show)
                     } catch (failure: Exception) {
@@ -121,25 +152,31 @@ private fun AddFeedDialog(model: GrooveModel, server: Server, close: () -> Unit,
                         loading = false
                     }
                 }
-            }, enabled = address.isNotBlank() && !loading) { Text(if (loading) "Loading…" else "Follow") }
+            }, enabled = address.isNotBlank() && !loading) {
+                Text(if (loading) "Loading…" else "Follow")
+            }
         },
     )
 }
 
 @Composable
-fun RssPodcastScreen(model: GrooveModel, server: Server, id: String, back: () -> Unit, more: (Track) -> Unit) {
+internal fun RssPodcastScreen(model: GrooveModel, server: Server, id: String, back: () -> Unit, more: (Track) -> Unit) {
     val shows = followedPodcasts(model, server)
     val show = shows?.firstOrNull { it.id == id }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var unfollow by remember { mutableStateOf(false) }
+    var editAudio by remember { mutableStateOf(false) }
+    var refreshError by remember(show?.id) { mutableStateOf<String?>(null) }
     suspend fun refresh(show: PodcastShow, showError: Boolean) {
         refreshing = true
+        refreshError = null
         try {
             model.graph.podcasts.refresh(server, show)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
+            refreshError = failure.userMessage()
             if (showError) model.notify(failure.userMessage())
         } finally {
             refreshing = false
@@ -157,16 +194,53 @@ fun RssPodcastScreen(model: GrooveModel, server: Server, id: String, back: () ->
                 Box {
                     IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Show options") }
                     DropdownMenu(menu, { menu = false }) {
+                        if (show.youtubeChannelId != null) {
+                            DropdownMenuItem({ Text("Audio RSS feed") }, { menu = false; editAudio = true })
+                        }
                         DropdownMenuItem({ Text("Unfollow") }, { menu = false; unfollow = true })
                     }
                 }
             }
         }
         when {
-            show != null -> EpisodeList(model, server, show.cover, show.episodes, more)
+            show != null -> when {
+                show.episodes.isEmpty() && refreshing -> Loading()
+                show.episodes.isEmpty() && refreshError != null -> StateMessage("Couldn’t load episodes", refreshError) {
+                    scope.launch { refresh(show, showError = false) }
+                }
+                else -> EpisodeList(model, server, show.cover, show.episodes, more)
+            }
             shows == null -> Loading()
             else -> StateMessage("Show unavailable")
         }
+    }
+    if (editAudio && show != null) {
+        var address by rememberSaveable(show.id) { mutableStateOf(show.audioFeed.orEmpty()) }
+        var busy by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(onDismissRequest = { if (!busy) editAudio = false },
+            title = { Text("Creator’s audio RSS feed") },
+            text = {
+                OutlinedTextField(address, { address = it; error = null }, Modifier.fillMaxWidth(),
+                    label = { Text("RSS feed URL") }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    supportingText = { Text(error ?: "Leave empty to remove the audio feed.") })
+            },
+            dismissButton = { TextButton({ editAudio = false }, enabled = !busy) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    busy = true
+                    scope.launch {
+                        try {
+                            model.graph.podcasts.setAudioFeed(server, show, address)
+                            editAudio = false
+                        } catch (failure: Exception) {
+                            if (failure is CancellationException) throw failure
+                            error = failure.userMessage()
+                        } finally { busy = false }
+                    }
+                }, enabled = !busy) { Text(if (busy) "Saving…" else "Save") }
+            })
     }
     if (unfollow && show != null) AlertDialog(
         onDismissRequest = { unfollow = false },
@@ -250,6 +324,7 @@ fun ServerPodcastScreen(model: GrooveModel, api: Subsonic, id: String, back: () 
             is Remote.Ready -> {
                 val (album, tracks) = result.value
                 val episodes = remember(tracks) { tracks.map { it.copy(isEpisode = true) } }
+                LaunchedEffect(api.server, episodes) { model.refreshEpisodeBookmarks(api.server, episodes) }
                 EpisodeList(model, api.server, album.cover, episodes, more)
             }
         }
@@ -272,18 +347,19 @@ private fun EpisodeList(model: GrooveModel, server: Server, cover: String?, epis
         else item { SectionHeader("Episodes", Modifier.padding(vertical = 10.dp)) }
         items(episodes.distinctBy(Track::id), key = Track::id) { episode ->
             val position = positions[episode.id] ?: 0L
-            val subtitle = when {
+            val detail = when {
                 position == -1L -> "Played"
                 position >= 1000L -> "Resume at ${formatTime(position)}"
                 episode.duration > 0 -> formatTime(episode.duration * 1000L)
-                else -> episode.artist
+                else -> ""
             }
+            val subtitle = if (episode.youtubeAudioId == null) detail.ifEmpty { episode.artist }
+                else listOf("YouTube", detail).filter(String::isNotEmpty).joinToString(" · ")
             val current = playback.current?.id == episode.id
             TrackRow(episode, {
                 if (!current) model.play(listOf(episode))
                 else if (!playback.playWhenReady) model.togglePlayback()
-            }, { more(episode) },
-                active = current, subtitle = subtitle)
+            }, { more(episode) }, active = current, subtitle = subtitle)
         }
     }
 }

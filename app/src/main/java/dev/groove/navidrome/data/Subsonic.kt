@@ -16,10 +16,11 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.security.SecureRandom
+import java.time.Instant
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ServerException(message: String) : IOException(message)
+class ServerException(message: String, val httpStatus: Int? = null, val code: Int? = null) : IOException(message)
 
 class Subsonic(val server: Server, private val http: OkHttpClient) {
     private val mutations by lazy { http.newBuilder().retryOnConnectionFailure(false).build() }
@@ -47,6 +48,9 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
         val value = call("getArtist", listOf("id" to id)).getJSONObject("artist")
         return ArtistPage(Artist.from(value), value.optJSONArray("album").objects(Album::from))
     }
+
+    suspend fun artistMusicBrainzId(id: String): String? =
+        call("getArtistInfo2", listOf("id" to id, "count" to "0")).optJSONObject("artistInfo2")?.text("musicBrainzId")
 
     suspend fun song(id: String): Track = Track.from(call("getSong", listOf("id" to id)).getJSONObject("song"))
 
@@ -178,6 +182,55 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
         call("scrobble", listOf("id" to id, "time" to time.toString(), "submission" to submission.toString()), write = true)
     }
 
+    internal suspend fun playQueue(): RemotePlayQueue {
+        val indexed = server.queueByIndex
+        val value = if (indexed) {
+            try {
+                call("getPlayQueueByIndex").optJSONObject("playQueueByIndex")
+            } catch (error: ServerException) {
+                if (error.httpStatus !in listOf(404, 501) && error.code !in listOf(20, 30)) throw error
+                null
+            }
+        } else null
+        if (indexed && value == null) server.queueByIndex = false
+        val queue = value ?: call("getPlayQueue").optJSONObject("playQueue") ?: JSONObject()
+        val tracks = queue.optJSONArray("entry").objects(Track::from)
+        val index = if (value == null) tracks.indexOfFirst { it.id == queue.text("current") }
+        else queue.optInt("currentIndex")
+        return RemotePlayQueue(tracks, index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+            queue.optLong("position").coerceAtLeast(0L), queue.changedAt(), queue.text("changedBy"))
+    }
+
+    internal suspend fun savePlayQueue(ids: List<String>, index: Int, position: Long, client: String) {
+        val common = ids.map { "id" to it } + ("position" to position.toString())
+        if (server.queueByIndex) {
+            call("savePlayQueueByIndex", common + ("currentIndex" to index.toString()), write = true, client = client)
+        } else {
+            val current = ids.getOrNull(index)?.let { listOf("current" to it) }.orEmpty()
+            call("savePlayQueue", common + current, write = true, client = client)
+        }
+    }
+
+    internal suspend fun bookmarks(): List<RemoteBookmark> =
+        call("getBookmarks").optJSONObject("bookmarks")?.optJSONArray("bookmark").objects { bookmark ->
+            bookmark.optJSONObject("entry")?.text("id")?.let { id ->
+                val comment = bookmark.text("comment")
+                val position = if (comment?.lines()?.lastOrNull() == PLAYED_BOOKMARK) -1L
+                else bookmark.optLong("position").coerceAtLeast(0L)
+                RemoteBookmark(id, position, bookmark.changedAt(), comment)
+            }
+        }.filterNotNull()
+
+    internal suspend fun saveBookmark(id: String, position: Long, duration: Long, previousComment: String?) {
+        val location = if (position == -1L) duration.coerceAtLeast(0L) else position
+        val note = if (previousComment == PLAYED_BOOKMARK) ""
+        else previousComment.orEmpty().removeSuffix("\n$PLAYED_BOOKMARK")
+        val comment = if (position == -1L) listOf(note, PLAYED_BOOKMARK).filter(String::isNotEmpty).joinToString("\n")
+        else note
+        val parameters = listOf("id" to id, "position" to location.toString(), "comment" to comment)
+        call("createBookmark", parameters, write = true)
+    }
+
     suspend fun lyrics(track: Track): Lyrics {
         val structured = try {
             call("getLyricsBySongId", listOf("id" to track.id)).optJSONObject("lyricsList")
@@ -201,12 +254,13 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
         endpoint: String,
         parameters: List<Pair<String, String>> = emptyList(),
         write: Boolean = false,
+        client: String = "Groove",
     ): JSONObject {
         val request = if (write) {
             val form = FormBody.Builder().apply { parameters.forEach { (key, value) -> add(key, value) } }.build()
-            Request.Builder().url(endpoint(server, endpoint)).post(form).build()
+            Request.Builder().url(endpoint(server, endpoint, client = client)).post(form).build()
         } else {
-            Request.Builder().url(endpoint(server, endpoint, parameters)).build()
+            Request.Builder().url(endpoint(server, endpoint, parameters, client)).build()
         }
         val raw = (if (write) mutations else http).newCall(request).read()
         return withContext(Dispatchers.Default) {
@@ -217,7 +271,8 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
             }
             if (response.optString("status") != "ok") {
                 val error = response.optJSONObject("error")
-                throw ServerException(error?.text("message") ?: "The server could not complete this request.")
+                throw ServerException(error?.text("message") ?: "The server could not complete this request.",
+                    code = error?.optInt("code"))
             }
             response
         }
@@ -227,7 +282,7 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
         private val random = SecureRandom()
 
         internal fun endpoint(
-            server: Server, method: String, parameters: List<Pair<String, String>> = emptyList(),
+            server: Server, method: String, parameters: List<Pair<String, String>> = emptyList(), client: String = "Groove",
         ): HttpUrl {
             val salt = ByteArray(12).also(random::nextBytes).toHexString()
             return server.url.newBuilder().addPathSegments("rest/$method.view")
@@ -235,7 +290,7 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
                 .addQueryParameter("t", digest("MD5", server.password + salt))
                 .addQueryParameter("s", salt)
                 .addQueryParameter("v", "1.16.1")
-                .addQueryParameter("c", "Groove")
+                .addQueryParameter("c", client)
                 .addQueryParameter("f", "json")
                 .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
                 .build()
@@ -293,7 +348,7 @@ internal suspend fun <T> Call.readResponse(read: (Response) -> T): T = suspendCa
         override fun onResponse(call: Call, response: Response) {
             try {
                 val value = response.use {
-                    if (!it.isSuccessful) throw ServerException("The server returned HTTP ${it.code}.")
+                    if (!it.isSuccessful) throw ServerException("The server returned HTTP ${it.code}.", httpStatus = it.code)
                     read(it)
                 }
                 continuation.resume(value)
@@ -303,3 +358,8 @@ internal suspend fun <T> Call.readResponse(read: (Response) -> T): T = suspendCa
         }
     })
 }
+
+private const val PLAYED_BOOKMARK = "Played in Groove"
+
+private fun JSONObject.changedAt(): Long =
+    text("changed")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L

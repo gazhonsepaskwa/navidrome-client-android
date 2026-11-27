@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -63,6 +64,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.groove.navidrome.data.Server
 import dev.groove.navidrome.data.StreamQuality
 import dev.groove.navidrome.data.ThemeMode
+import dev.groove.navidrome.data.DEFAULT_YOUTUBE_AUDIO_RESOLVER
+import dev.groove.navidrome.data.youtubeResolverUrl
 
 @Composable
 fun ConnectionScreen(model: GrooveModel, previous: Server?, onBack: (() -> Unit)? = null, onSaved: () -> Unit) {
@@ -151,10 +154,12 @@ fun ConnectionScreen(model: GrooveModel, previous: Server?, onBack: (() -> Unit)
 }
 
 @Composable
-fun SettingsScreen(model: GrooveModel, server: Server, back: () -> Unit, edit: () -> Unit) {
+fun SettingsScreen(model: GrooveModel, server: Server, back: () -> Unit, edit: () -> Unit,
+    requestNotifications: () -> Unit) {
     val prefs by model.preferences.collectAsStateWithLifecycle()
     var qualityOpen by remember { mutableStateOf(false) }
     var disconnect by remember { mutableStateOf(false) }
+    var editResolver by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
@@ -187,10 +192,36 @@ fun SettingsScreen(model: GrooveModel, server: Server, back: () -> Unit, edit: (
             SettingSwitch("Scrobble to Navidrome", "Report plays automatically and sync offline listens later", prefs.scrobble) {
                 model.preferences(prefs.copy(scrobble = it))
             }
+            SettingSwitch("New podcast episodes", "Notifications for followed RSS feeds and YouTube channels",
+                prefs.podcastNotifications) {
+                model.preferences(prefs.copy(podcastNotifications = it))
+                if (it) requestNotifications()
+            }
+            CatalogRow("YouTube audio resolver", prefs.youtubeAudioResolver ?: DEFAULT_YOUTUBE_AUDIO_RESOLVER,
+                null, Icons.Rounded.Podcasts) { editResolver = true }
             SettingSwitch("Autoplay", "Continue with related tracks after the queue ends", prefs.autoplay) {
                 model.preferences(prefs.copy(autoplay = it))
             }
         }
+    }
+    if (editResolver) {
+        var address by rememberSaveable { mutableStateOf(prefs.youtubeAudioResolver.orEmpty()) }
+        val valid = address.isBlank() || youtubeResolverUrl(address) != null
+        AlertDialog(onDismissRequest = { editResolver = false }, title = { Text("YouTube audio resolver") },
+            text = {
+                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Invidious server URL") }, isError = !valid,
+                    placeholder = { Text(DEFAULT_YOUTUBE_AUDIO_RESOLVER) },
+                    supportingText = { Text(if (valid) "Leave blank to use the default server." else "Enter an HTTP or HTTPS server URL.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            },
+            dismissButton = { TextButton({ editResolver = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    model.preferences(prefs.copy(youtubeAudioResolver = address.trim().ifEmpty { null }))
+                    editResolver = false
+                }, enabled = valid) { Text("Save") }
+            })
     }
     if (disconnect) AlertDialog(onDismissRequest = { disconnect = false },
         title = { Text("Disconnect from ${server.url.host}?") },

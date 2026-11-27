@@ -98,7 +98,7 @@ class OfflineStore(private val graph: AppGraph) {
             ) }
 
     fun add(server: Server, tracks: List<Track>) {
-        val missing = tracks.distinctBy(Track::id).filterNot { isComplete(server, it) }
+        val missing = tracks.distinctBy(Track::id).filter { it.youtubeAudioId == null && !isComplete(server, it) }
         if (missing.isEmpty()) return
         DownloadService.startForeground(graph.context, OfflineService::class.java)
         missing.forEach { track ->

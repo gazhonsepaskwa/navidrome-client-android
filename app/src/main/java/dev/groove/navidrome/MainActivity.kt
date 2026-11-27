@@ -13,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.groove.navidrome.ui.GrooveApp
 import dev.groove.navidrome.ui.GrooveModel
+import dev.groove.navidrome.data.PodcastNotifications
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) playFromIntent(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                groove.refreshSharedQueue.tryEmit(Unit)
                 groove.settings.server.value?.let { groove.offline.resumePending(it) }
             }
         }
@@ -39,6 +41,13 @@ class MainActivity : ComponentActivity() {
     private fun playFromIntent(intent: Intent) {
         if (intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             model.playFromSearch(intent.getStringExtra(SearchManager.QUERY).orEmpty())
+        } else if (intent.action == PodcastNotifications.OPEN_SHOW) {
+            val account = intent.getStringExtra(PodcastNotifications.ACCOUNT)
+            val show = intent.getStringExtra(PodcastNotifications.SHOW)
+            if (account == groove.settings.server.value?.key && account != null &&
+                show != null && show.length == 64 && show.all { it in '0'..'9' || it in 'a'..'f' }) {
+                model.openPodcast(account, show)
+            }
         }
     }
 }

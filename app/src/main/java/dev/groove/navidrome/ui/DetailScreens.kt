@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -49,7 +50,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -82,6 +85,7 @@ fun AlbumScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit,
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Album", back)
         RemoteContent(api, BrowseKeys.album(id), load = { api.album(id) }) { (album, tracks) ->
+            LaunchedEffect(api.server, tracks) { model.refreshEpisodeBookmarks(api.server, tracks) }
             val starred = stars["albumId:$id"] ?: album.starred
             CollectionList(model, album.title, album.artist, album.cover, tracks, { index, track -> more(track) },
                 download = download,
@@ -95,8 +99,11 @@ fun AlbumScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit,
 @Composable
 fun ArtistScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit, navigate: (String) -> Unit) {
     val stars by model.stars.collectAsStateWithLifecycle()
+    var refresh by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Artist", back)
+        ScreenHeader("Artist", back) {
+            IconButton({ refresh++ }) { Icon(Icons.Rounded.Refresh, "Refresh artist updates") }
+        }
         RemoteContent(api, BrowseKeys.artist(id), load = { api.artist(id) }) { (artist, albums) ->
             val starred = stars["artistId:$id"] ?: artist.starred
             LazyVerticalGrid(GridCells.Adaptive(135.dp), contentPadding = PaddingValues(ScreenSide),
@@ -116,7 +123,10 @@ fun ArtistScreen(model: GrooveModel, api: Subsonic, id: String, back: () -> Unit
                         }
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) { Text("Albums", style = MaterialTheme.typography.titleLarge) }
+                item(key = "artist-updates", span = { GridItemSpan(maxLineSpan) }) {
+                    ArtistUpdatesPanel(model, api, artist, refresh)
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { Text("Albums in your library", style = MaterialTheme.typography.titleLarge) }
                 items(albums.distinctBy(Album::id), key = Album::id) { album ->
                     AlbumTile(album) { navigate("album/${album.id}") }
                 }

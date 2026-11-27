@@ -19,6 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
 class Server private constructor(val url: HttpUrl, val user: String, val password: String) {
     val key = digest("SHA-256", "$url\n$user").take(32)
     internal val browseCache = BrowseCache()
+    @Volatile internal var queueByIndex = true
 
     companion object {
         fun parse(address: String, user: String, password: String): Server {
@@ -55,6 +56,8 @@ data class Preferences(
     val autoplay: Boolean = false,
     val speed: Float = 1f,
     val pitchSemitones: Int = 0,
+    val podcastNotifications: Boolean = true,
+    val youtubeAudioResolver: String? = null,
 )
 
 class Settings(context: Context) {
@@ -70,6 +73,8 @@ class Settings(context: Context) {
             prefs.getBoolean("autoplay", false),
             prefs.getFloat("speed", 1f).takeIf { it in 0.5f..2f } ?: 1f,
             prefs.getInt("pitchSemitones", 0).coerceIn(-12, 12),
+            prefs.getBoolean("podcastNotifications", true),
+            prefs.getString("youtubeAudioResolver", null),
         )
     )
     val preferences = _preferences.asStateFlow()
@@ -95,7 +100,9 @@ class Settings(context: Context) {
         prefs.edit().putString("theme", value.theme.name).putString("quality", value.quality.name)
             .putBoolean("wifi", value.wifiOnly).putBoolean("scrobble", value.scrobble)
             .putBoolean("autoplay", value.autoplay).putFloat("speed", value.speed)
-            .putInt("pitchSemitones", value.pitchSemitones).apply()
+            .putInt("pitchSemitones", value.pitchSemitones)
+            .putBoolean("podcastNotifications", value.podcastNotifications)
+            .putString("youtubeAudioResolver", value.youtubeAudioResolver).apply()
         _preferences.value = value
     }
 

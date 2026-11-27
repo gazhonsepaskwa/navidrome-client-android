@@ -5,7 +5,11 @@ Groove is a native Android music client for Navidrome. It uses Kotlin, Jetpack C
 - Browse albums, artists, and playlists directly in **Library**. Filter by type, search the catalog, and manage favorites and playlists.
 - Stream music with quality settings, listen in the background, and control playback from the lock screen, a headset, or Android Auto.
 - Download tracks, albums, or playlists. Completed downloads are available from **Library → Downloads**, with an option to restrict downloads to unmetered networks.
-- Open **Library → Podcasts** to follow RSS feeds or browse a Navidrome library named Podcasts and albums tagged Podcast. Groove saves episode progress on this device and supports episode downloads.
+- Open **Library → Podcasts** to follow RSS feeds or browse a Navidrome library named Podcasts and albums tagged Podcast. Groove saves episode progress and supports episode downloads.
+- Use **Library → Podcasts → Link a YouTube channel** to follow public uploads as audio episodes. A channel ID, a `/channel/…` URL, or a channel feed URL works without a key. Looking up an `@handle` uses a YouTube Data API key entered in the app. The creator’s audio RSS feed is optional and adds its episodes to the same show. Groove excludes Shorts and plays uploads through the standard podcast player.
+- Groove looks up audio streams through an Invidious resolver and plays them on demand. Change the service in **Settings → YouTube audio resolver**. The default resolver is `https://yt.chocolatemoo53.com`; it receives the video ID and returns a YouTube audio URL.
+- Groove checks followed feeds for new episodes in the background. **Settings → New podcast episodes** controls notifications. Android determines when background checks run.
+- Artist pages fetch concert dates and release listings from MusicBrainz, and headlines from Google News.
 - Edit your server connection and switch among Midnight, Daylight, Material You, and E‑ink in Settings. Material You uses wallpaper colors on Android 12 and later. E‑ink uses black and white controls, grayscale artwork, and less frequent playback updates.
 
 ## Listening stats and playback
@@ -15,6 +19,8 @@ The **Listening stats** card on **Home** opens albums ranked by Navidrome and th
 Start a mix from an artist or genre page, or choose **Start track radio** from a track’s options. Groove uses server recommendations when available and falls back to genre or library tracks. Turn on **Autoplay** in Settings to continue after the queue ends. **Now playing** includes playback speed and a sleep timer that works while the app is in the background.
 
 Drag the handle at the end of a queue row to move the track. The queue scrolls when you drag near either edge. Use **Now playing → Pitch** to transpose playback up or down by as many as 12 semitones. Pitch and speed settings are independent.
+
+Navidrome syncs favorites, ratings, playlists, play counts, music queues and their playback position, and bookmarks for Navidrome episodes. External podcast subscriptions and positions, mixed queues with external episodes, search and detailed local track history, downloads, app settings, notification settings, and queue shuffle and repeat modes are stored on the device.
 
 ## Build and install
 

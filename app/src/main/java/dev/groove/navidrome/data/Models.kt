@@ -20,7 +20,14 @@ data class Track(
     val format: AudioFormat = AudioFormat(),
     val episodeUrl: String? = null,
     val isEpisode: Boolean = false,
+    val youtubeVideoId: String? = null,
+    val youtubeReference: String? = null,
+    val youtubeAudioId: String? = null,
+    val episodePublishedAt: Long = 0L,
 ) {
+    val hasAudio get() = onNavidrome || episodeUrl != null || youtubeAudioId != null
+    val onNavidrome get() = episodeUrl == null && youtubeVideoId == null && youtubeAudioId == null
+
     fun toJson() = JSONObject().apply {
         put("id", id)
         put("title", title)
@@ -42,6 +49,10 @@ data class Track(
         put("channelCount", format.channels)
         put("episodeUrl", episodeUrl)
         if (isEpisode) put("episode", true)
+        put("youtubeVideoId", youtubeVideoId)
+        put("youtubeReference", youtubeReference)
+        put("youtubeAudioId", youtubeAudioId)
+        if (episodePublishedAt != 0L) put("episodePublishedAt", episodePublishedAt)
     }
 
     companion object {
@@ -52,7 +63,7 @@ data class Track(
             album = value.optString("album"),
             albumId = value.text("albumId"),
             artistId = value.text("artistId"),
-            cover = value.text("coverArt"),
+            cover = value.text("coverArt")?.takeUnless { value.text("youtubeVideoId") != null && isYouTubeThumbnail(it) },
             duration = value.optInt("duration").coerceAtLeast(0),
             starred = value.text("starred") != null,
             genre = value.text("genre"),
@@ -67,8 +78,13 @@ data class Track(
                 value.optInt("channelCount").takeIf { it > 0 },
             ),
             episodeUrl = value.text("episodeUrl"),
-            isEpisode = value.optBoolean("episode") || value.text("episodeUrl") != null ||
+            isEpisode = value.optBoolean("episode") || value.text("episodeUrl") != null || value.text("youtubeAudioId") != null ||
+                value.text("youtubeVideoId")?.let(::validYouTubeVideoId) == true ||
                 value.text("genre")?.let(::isPodcastLabel) == true,
+            youtubeVideoId = value.text("youtubeVideoId")?.takeIf(::validYouTubeVideoId),
+            youtubeReference = value.text("youtubeReference")?.takeIf(::validYouTubeVideoId),
+            youtubeAudioId = value.text("youtubeAudioId")?.takeIf(::validYouTubeVideoId),
+            episodePublishedAt = value.optLong("episodePublishedAt"),
         )
     }
 }
@@ -99,11 +115,13 @@ data class Album(
     }
 }
 
-data class Artist(val id: String, val name: String, val cover: String?, val starred: Boolean) {
+data class Artist(val id: String, val name: String, val cover: String?, val starred: Boolean,
+    val musicBrainzId: String? = null) {
     companion object {
         fun from(value: JSONObject) = Artist(
             value.getString("id"), value.optString("name", "Unknown artist"),
             value.text("coverArt"), value.text("starred") != null,
+            value.text("musicBrainzId") ?: value.text("musicBrainzID"),
         )
     }
 }
