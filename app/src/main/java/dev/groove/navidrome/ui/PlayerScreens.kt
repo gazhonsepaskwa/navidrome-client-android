@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -118,7 +120,19 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(track.title, style = MaterialTheme.typography.headlineMedium)
-                        Text(track.artist, Modifier.padding(top = 4.dp), color = colors.onSurfaceVariant)
+                        val artistId = track.artistId
+                        if (artistId == null) {
+                            Text(track.artist, Modifier.padding(top = 4.dp), color = colors.onSurfaceVariant)
+                        } else {
+                            Text(
+                                track.artist,
+                                Modifier.clickable(role = Role.Button, onClickLabel = "Go to artist") {
+                                    navigate("artist/$artistId")
+                                }.padding(top = 4.dp),
+                                color = colors.primary,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        }
                     }
                     if (track.onNavidrome) IconButton({ model.favorite("id", track.id, !starred) }) {
                         Icon(if (starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
