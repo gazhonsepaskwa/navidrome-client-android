@@ -22,6 +22,8 @@ import dev.eggplayer.navidrome.appGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
 
+private const val MAX_ALBUM_BATCH_SIZE = 500
+
 @OptIn(UnstableApi::class)
 class CarLibrary(private val context: Context, private val scope: CoroutineScope) : MediaLibrarySession.Callback {
     private val graph get() = context.appGraph
@@ -50,11 +52,17 @@ class CarLibrary(private val context: Context, private val scope: CoroutineScope
         val server = graph.settings.server.value
             ?: return@future LibraryResult.ofItemList(emptyList(), params)
         val api = graph.api(server)
-        val offset = (page.toLong() * pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val size = pageSize.coerceAtMost(500)
-        val items = when {
-            parentId == "recent" -> api.albums("recent", size, offset).map { album(server, it) }
-            parentId == "albums" -> api.albums("alphabeticalByName", size, offset).map { album(server, it) }
+        val offset = page.toLong() * pageSize
+        // Media3 uses this sentinel for legacy browsers that omit pagination.
+        val size = if (page == 0 && pageSize == Int.MAX_VALUE &&
+            browser.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION
+        ) MAX_ALBUM_BATCH_SIZE else pageSize
+        val items = when (parentId) {
+            "recent", "albums" -> {
+                val order = if (parentId == "recent") "recent" else "alphabeticalByName"
+                loadCarAlbumPage(offset, size) { start, count -> api.albums(order, count, start) }
+                    .map { album(server, it) }
+            }
             else -> {
                 val all = when {
                     parentId == ROOT -> destinations
@@ -72,7 +80,9 @@ class CarLibrary(private val context: Context, private val scope: CoroutineScope
                     parentId.startsWith("playlist:") -> api.playlist(parentId.substringAfter(':')).tracks.map { browseTrack(server, it) }
                     else -> emptyList()
                 }
-                all.drop(offset).take(size)
+                val start = offset.coerceAtMost(all.size.toLong()).toInt()
+                val end = (offset + size).coerceAtMost(all.size.toLong()).toInt()
+                all.subList(start, end)
             }
         }
         LibraryResult.ofItemList(if (graph.settings.server.value?.key == server.key) items else emptyList(), params)
@@ -181,4 +191,19 @@ class CarLibrary(private val context: Context, private val scope: CoroutineScope
                 session.isMediaNotificationController(controller) || session.isAutomotiveController(controller) ||
                 session.isAutoCompanionController(controller)
     }
+}
+
+internal suspend fun <T> loadCarAlbumPage(
+    offset: Long, size: Int, load: suspend (offset: Int, size: Int) -> List<T>,
+): List<T> {
+    val items = mutableListOf<T>()
+    var nextOffset = offset
+    while (items.size < size && nextOffset <= Int.MAX_VALUE) {
+        val count = minOf(size - items.size, MAX_ALBUM_BATCH_SIZE)
+        val batch = load(nextOffset.toInt(), count)
+        items.addAll(batch)
+        if (batch.size < count) break
+        nextOffset += batch.size
+    }
+    return items
 }
