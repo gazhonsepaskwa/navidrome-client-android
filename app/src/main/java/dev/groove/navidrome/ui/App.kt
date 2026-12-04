@@ -265,7 +265,7 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                         when (displayed.tab) {
                             Tab.Home -> HomeScreen(model, api, navigate)
                             Tab.Search -> SearchScreen(model, api, navigate, more)
-                            Tab.Library -> LibraryScreen(model, api, navigate, more)
+                            Tab.Library -> LibraryScreen(model, api, navigate)
                         }
                     }
                 } else key(route) {
@@ -277,7 +277,8 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                         "albums" -> AlbumBrowser(model, api, id, back, navigate)
                         "genre" -> AlbumBrowser(model, api, "byGenre", back, navigate, genre = id)
                         "artists" -> ArtistsScreen(api, back, navigate)
-                        "favorites" -> FavoritesScreen(model, api, back, navigate, more)
+                        "favorites" -> FavoritesScreen(model, api, back, navigate)
+                        "favorite-tracks" -> FavoriteTracksScreen(model, api, back, more)
                         "downloads" -> DownloadsScreen(model, server, back)
                         "podcasts" -> PodcastsScreen(model, server, back, navigate) {
                             if (!requestedNotifications) requestPermission()

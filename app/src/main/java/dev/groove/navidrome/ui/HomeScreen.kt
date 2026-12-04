@@ -280,7 +280,7 @@ private fun QuickPicks(albums: List<Album>, favorites: () -> Unit, downloads: ()
 }
 
 @Composable
-private fun PickTile(title: String, icon: ImageVector, cover: String?, modifier: Modifier, open: () -> Unit) {
+internal fun PickTile(title: String, icon: ImageVector, cover: String?, modifier: Modifier, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ink = LocalInk.current
     Surface(

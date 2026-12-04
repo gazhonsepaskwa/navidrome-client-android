@@ -242,9 +242,34 @@ fun ArtistsScreen(api: Subsonic, back: () -> Unit, navigate: (String) -> Unit) {
 }
 
 @Composable
-fun FavoritesScreen(model: GrooveModel, api: Subsonic, back: () -> Unit, navigate: (String) -> Unit, more: (Track) -> Unit) {
+fun FavoritesScreen(model: GrooveModel, api: Subsonic, back: () -> Unit, navigate: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Favorites", back)
-        FavoritesContent(model, api, navigate, more)
+        FavoritesContent(model, api, navigate)
+    }
+}
+
+@Composable
+internal fun FavoriteTracksScreen(model: GrooveModel, api: Subsonic, back: () -> Unit, more: (Track) -> Unit) {
+    val revision by model.revision.collectAsStateWithLifecycle()
+    val playback by model.playback.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Favorite tracks", back)
+        RemoteContent(api, BrowseKeys.favorites, revision, load = { api.favorites() }) { result ->
+            val tracks = result.tracks
+            if (tracks.isEmpty()) StateMessage("No favorite tracks yet", "Star a track to see it here.")
+            else {
+                OutlinedButton({ model.play(tracks, shuffle = true) }, Modifier.padding(horizontal = ScreenSide)) {
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.padding(end = 6.dp))
+                    Text("Shuffle favorite tracks")
+                }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
+                    itemsIndexed(tracks, key = { index, track -> "${track.id}:$index" }) { index, track ->
+                        TrackRow(track, { model.play(tracks, index) }, { more(track) },
+                            active = playback.current?.id == track.id, onPlayNext = { model.enqueue(listOf(track), next = true) })
+                    }
+                }
+            }
+        }
     }
 }

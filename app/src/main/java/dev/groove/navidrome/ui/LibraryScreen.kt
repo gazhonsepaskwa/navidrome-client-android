@@ -2,7 +2,6 @@ package dev.groove.navidrome.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,20 +25,17 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,7 +58,6 @@ import dev.groove.navidrome.data.BrowseKeys
 import dev.groove.navidrome.data.Playlist
 import dev.groove.navidrome.data.SearchResults
 import dev.groove.navidrome.data.Subsonic
-import dev.groove.navidrome.data.Track
 
 private enum class LibraryFilter(val label: String) {
     // Keep the saved enum name for the first filter when restoring an older Library screen.
@@ -76,7 +70,7 @@ private data class LibraryEntry(
 )
 
 @Composable
-fun LibraryScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit, more: (Track) -> Unit) {
+fun LibraryScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit) {
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.All) }
     var create by rememberSaveable { mutableStateOf(false) }
     val preferences by model.preferences.collectAsStateWithLifecycle()
@@ -119,7 +113,7 @@ fun LibraryScreen(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit,
         }
         key(filter) {
             when (filter) {
-                LibraryFilter.All -> FavoritesContent(model, api, navigate, more, grid)
+                LibraryFilter.All -> FavoritesContent(model, api, navigate, grid)
                 LibraryFilter.Albums -> LibraryAlbums(api, revision, grid, navigate)
                 LibraryFilter.Artists -> RemoteContent(api, BrowseKeys.artists, revision, load = { api.artists() }) { artists ->
                     if (artists.isEmpty()) StateMessage("No artists yet")
@@ -167,56 +161,44 @@ private fun LibraryCatalog(entries: List<LibraryEntry>, grid: Boolean, navigate:
     val sorted = remember(entries) { entries.distinctBy(LibraryEntry::route).sortedBy { it.title.lowercase() } }
     LibraryItems(grid) {
         items(sorted, key = LibraryEntry::route) { entry ->
-            val open: () -> Unit = { navigate(entry.route) }
-            if (grid) LibraryTile(entry, open) else LibraryRow(entry, open)
+            LibraryCatalogItem(entry, grid) { navigate(entry.route) }
         }
         footer()
     }
 }
 
 @Composable
-internal fun FavoritesContent(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit,
-    more: (Track) -> Unit, grid: Boolean = false) {
+internal fun FavoritesContent(model: GrooveModel, api: Subsonic, navigate: (String) -> Unit, grid: Boolean = false) {
     val revision by model.revision.collectAsStateWithLifecycle()
+    PickTile("Favorite tracks", Icons.Rounded.Favorite, cover = null,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenSide, vertical = 6.dp)) {
+        navigate("favorite-tracks")
+    }
     RemoteContent(api, BrowseKeys.favorites, revision, load = { api.favorites() }) { result ->
-        if (result.isEmpty) StateMessage("No favorites yet", "Star music to find it here.")
-        else {
-            if (result.tracks.isNotEmpty()) {
-                OutlinedButton({ model.play(result.tracks, shuffle = true) }, Modifier.padding(horizontal = ScreenSide)) {
-                    Icon(Icons.Rounded.Shuffle, null, Modifier.padding(end = 6.dp))
-                    Text("Shuffle favorites")
-                }
-            }
-            if (grid) FavoriteTiles(result, model, navigate, more)
-            else ResultsList(result, model, navigate, more)
-        }
+        if (result.albums.isEmpty() && result.artists.isEmpty()) {
+            StateMessage("No favorite albums or artists yet", "Star an album or artist to see it here.")
+        } else FavoriteCollections(result, grid, navigate)
     }
 }
 
 @Composable
-private fun FavoriteTiles(result: SearchResults, model: GrooveModel, navigate: (String) -> Unit, more: (Track) -> Unit) {
-    val playback by model.playback.collectAsStateWithLifecycle()
+private fun FavoriteCollections(result: SearchResults, grid: Boolean, navigate: (String) -> Unit) {
     val albums = remember(result.albums) { result.albums.distinctBy(Album::id) }
     val artists = remember(result.artists) { result.artists.distinctBy(Artist::id) }
-    LibraryItems(grid = true) {
-        if (result.tracks.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Text("Tracks", style = MaterialTheme.typography.titleLarge) }
-            itemsIndexed(result.tracks, key = { index, track -> "track:${track.id}:$index" }) { index, track ->
-                val entry = LibraryEntry("track/${track.id}", track.title, track.artist, track.cover, Icons.Rounded.MusicNote)
-                LibraryTile(entry, { model.play(result.tracks, index) }, active = playback.current?.id == track.id,
-                    more = { more(track) })
-            }
-        }
+    val heading = if (grid) Modifier else Modifier.padding(horizontal = ScreenSide, vertical = 10.dp)
+    LibraryItems(grid) {
         if (albums.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Text("Albums", style = MaterialTheme.typography.titleLarge) }
+            item(span = { GridItemSpan(maxLineSpan) }) { Text("Albums", heading, style = MaterialTheme.typography.titleLarge) }
             items(albums, key = { "album:${it.id}" }) { album ->
-                LibraryTile(album.libraryEntry(), { navigate("album/${album.id}") })
+                val entry = album.libraryEntry()
+                LibraryCatalogItem(entry, grid) { navigate(entry.route) }
             }
         }
         if (artists.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { Text("Artists", style = MaterialTheme.typography.titleLarge) }
+            item(span = { GridItemSpan(maxLineSpan) }) { Text("Artists", heading, style = MaterialTheme.typography.titleLarge) }
             items(artists, key = { "artist:${it.id}" }) { artist ->
-                LibraryTile(artist.libraryEntry(), { navigate("artist/${artist.id}") })
+                val entry = artist.libraryEntry()
+                LibraryCatalogItem(entry, grid) { navigate(entry.route) }
             }
         }
     }
@@ -251,6 +233,11 @@ private fun LibraryShortcut(label: String, icon: ImageVector, open: () -> Unit) 
 }
 
 @Composable
+private fun LibraryCatalogItem(entry: LibraryEntry, grid: Boolean, open: () -> Unit) {
+    if (grid) LibraryTile(entry, open) else LibraryRow(entry, open)
+}
+
+@Composable
 private fun LibraryRow(entry: LibraryEntry, open: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)
@@ -265,18 +252,13 @@ private fun LibraryRow(entry: LibraryEntry, open: () -> Unit) {
 }
 
 @Composable
-private fun LibraryTile(entry: LibraryEntry, open: () -> Unit, active: Boolean = false, more: (() -> Unit)? = null) {
+private fun LibraryTile(entry: LibraryEntry, open: () -> Unit) {
     val tileShape = RoundedCornerShape(12.dp)
     Column(Modifier.clip(tileShape).clickable(role = Role.Button, onClick = open),
         verticalArrangement = Arrangement.spacedBy(9.dp),
         horizontalAlignment = if (entry.circular) Alignment.CenterHorizontally else Alignment.Start) {
-        Box {
-            Cover(entry.cover, Modifier.fillMaxWidth().aspectRatio(1f),
-                shape = if (entry.circular) CircleShape else tileShape, fallback = entry.icon)
-            if (more != null) FilledTonalIconButton(more, Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                Icon(Icons.Rounded.MoreVert, "Options for ${entry.title}")
-            }
-        }
-        TextRows(entry.title, entry.subtitle, Modifier.padding(horizontal = 2.dp), active = active)
+        Cover(entry.cover, Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = if (entry.circular) CircleShape else tileShape, fallback = entry.icon)
+        TextRows(entry.title, entry.subtitle, Modifier.padding(horizontal = 2.dp))
     }
 }
