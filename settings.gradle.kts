@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Groove"
+rootProject.name = "Egg Player"
 include(":app")

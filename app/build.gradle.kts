@@ -5,10 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.groove.navidrome"
+    namespace = "dev.eggplayer.navidrome"
     compileSdk = 36
 
     defaultConfig {
+        // Keep the installed Android identity when upgrading from earlier versions.
         applicationId = "dev.groove.navidrome"
         minSdk = 26
         targetSdk = 36

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small Subsonic fixture for trying Groove with generated music and artwork."""
+"""Small Subsonic fixture for trying Egg Player with generated music and artwork."""
 
 import argparse
 from array import array
@@ -231,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         params = {**parse_qs(parsed.query), **parse_qs(body)}
         endpoint = parsed.path.rsplit("/", 1)[-1].removesuffix(".view")
         salt = params.get("s", [""])[0]
-        expected = hashlib.md5(("groove" + salt).encode()).hexdigest()
+        expected = hashlib.md5(("eggplayer" + salt).encode()).hexdigest()
         if params.get("u") != ["demo"] or params.get("t") != [expected] or not salt:
             return self.reply({"status": "failed", "error": {"code": 40, "message": "Invalid credentials."}})
         id = params.get("id", [""])[0]
@@ -284,7 +284,7 @@ def main():
         server.library_lock = Lock()
         server.audio = {id: tone(index) for index, id in enumerate(TRACKS)}
         server.covers = {id: artwork(id) for id in ALBUMS}
-        print(f"Groove fixture on http://{args.host}:{args.port}", flush=True)
+        print(f"Egg Player fixture on http://{args.host}:{args.port}", flush=True)
         server.serve_forever()
 
 

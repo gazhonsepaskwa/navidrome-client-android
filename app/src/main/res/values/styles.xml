@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.Groove" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.EggPlayer" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#14121C</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
