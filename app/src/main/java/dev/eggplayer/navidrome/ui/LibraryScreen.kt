@@ -60,8 +60,9 @@ import dev.eggplayer.navidrome.data.SearchResults
 import dev.eggplayer.navidrome.data.Subsonic
 
 private enum class LibraryFilter(val label: String) {
-    // Keep the saved enum name for the first filter when restoring an older Library screen.
-    All("Favorites"), Albums("Albums"), Artists("Artists"), Playlists("Playlists"),
+    Playlists("Playlists"), Albums("Albums"), Artists("Artists"),
+    // Older builds saved Favorites as All.
+    All("Favorites"),
 }
 
 private data class LibraryEntry(
