@@ -141,7 +141,7 @@ fun PlaylistScreen(model: EggPlayerModel, api: Subsonic, id: String, back: () ->
             }
             CollectionList(model, playlist.name, "${tracks.size} tracks", playlist.cover, tracks,
                 more = { index, track -> menu(TrackMenu(track, id.takeIf { editable }, index.takeIf { editable })) },
-                download = download)
+                download = download, showTrackArtwork = true)
             if (rename) NameDialog("Rename playlist", playlist.name, { rename = false }) { name ->
                 rename = false
                 model.action { renamePlaylist(id, name); model.refresh() }
@@ -161,7 +161,7 @@ private data class CollectionTrack(val index: Int, val track: Track, val occurre
 @Composable
 private fun CollectionList(model: EggPlayerModel, title: String, subtitle: String, cover: String?, tracks: List<Track>,
     more: (Int, Track) -> Unit, download: (List<Track>) -> Unit, secondary: String? = null,
-    onArtist: (() -> Unit)? = null, favorite: Pair<Boolean, () -> Unit>? = null) {
+    onArtist: (() -> Unit)? = null, favorite: Pair<Boolean, () -> Unit>? = null, showTrackArtwork: Boolean = false) {
     val playback by model.playback.collectAsStateWithLifecycle()
     var filtering by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -225,7 +225,7 @@ private fun CollectionList(model: EggPlayerModel, title: String, subtitle: Strin
         if (tracks.isNotEmpty() && shown.isEmpty()) item { StateMessage("No matching tracks") }
         items(shown, key = { row -> "${row.track.id}:${row.occurrence}" }) { (index, track) ->
             TrackRow(track, { model.play(tracks, index) }, { more(index, track) }, active = playback.current?.id == track.id,
-                index = index + 1, onPlayNext = { model.enqueue(listOf(track), next = true) })
+                index = if (showTrackArtwork) null else index + 1, onPlayNext = { model.enqueue(listOf(track), next = true) })
         }
     }
 }
