@@ -4,6 +4,10 @@
             <solid android:color="#211926"/>
         </shape>
     </background>
-    <foreground android:drawable="@drawable/ic_groove_note"/>
-    <monochrome android:drawable="@drawable/ic_groove_note"/>
+    <foreground>
+        <inset android:drawable="@drawable/ic_groove_egg" android:inset="20%"/>
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_groove_egg" android:inset="20%"/>
+    </monochrome>
 </adaptive-icon>

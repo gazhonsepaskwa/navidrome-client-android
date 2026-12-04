@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import dev.groove.navidrome.R
 import dev.groove.navidrome.data.Album
 import dev.groove.navidrome.data.BrowseKey
 import dev.groove.navidrome.data.Subsonic
@@ -103,15 +105,12 @@ fun SortMenu(options: List<Pair<String, String>>, current: String, select: (Stri
 
 @Composable
 fun GrooveMark(modifier: Modifier = Modifier) {
-    val ink = MaterialTheme.colorScheme.primary
-    Canvas(modifier) {
-        val unit = size.minDimension
-        val center = Offset(size.width / 2, size.height / 2)
-        drawCircle(ink, unit * .39f, center, style = Stroke(unit * .09f))
-        drawCircle(ink, unit * .25f, center, style = Stroke(unit * .055f))
-        drawCircle(ink, unit * .075f, center)
-        drawLine(ink, Offset(center.x, center.y), Offset(center.x + unit * .39f, center.y), unit * .06f)
-    }
+    Icon(
+        painter = painterResource(R.drawable.ic_groove_egg),
+        contentDescription = null,
+        modifier = modifier,
+        tint = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable
