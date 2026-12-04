@@ -265,7 +265,7 @@ private fun LibraryApp(model: GrooveModel, server: Server) {
                         when (displayed.tab) {
                             Tab.Home -> HomeScreen(model, api, navigate)
                             Tab.Search -> SearchScreen(model, api, navigate, more)
-                            Tab.Library -> LibraryScreen(model, api, navigate)
+                            Tab.Library -> LibraryScreen(model, api, navigate, more)
                         }
                     }
                 } else key(route) {

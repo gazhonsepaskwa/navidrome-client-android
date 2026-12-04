@@ -60,6 +60,10 @@ data class Preferences(
     val pitchSemitones: Int = 0,
     val podcastNotifications: Boolean = true,
     val youtubeAudioResolver: String? = null,
+    val libraryFavoritesGrid: Boolean = true,
+    val libraryAlbumsGrid: Boolean = true,
+    val libraryArtistsGrid: Boolean = true,
+    val libraryPlaylistsGrid: Boolean = true,
 )
 
 class Settings(context: Context) {
@@ -77,6 +81,10 @@ class Settings(context: Context) {
             prefs.getInt("pitchSemitones", 0).coerceIn(-12, 12),
             prefs.getBoolean("podcastNotifications", true),
             prefs.getString("youtubeAudioResolver", null),
+            libraryFavoritesGrid = prefs.getBoolean("libraryFavoritesGrid", true),
+            libraryAlbumsGrid = prefs.getBoolean("libraryAlbumsGrid", true),
+            libraryArtistsGrid = prefs.getBoolean("libraryArtistsGrid", true),
+            libraryPlaylistsGrid = prefs.getBoolean("libraryPlaylistsGrid", true),
         )
     )
     val preferences = _preferences.asStateFlow()
@@ -112,6 +120,10 @@ class Settings(context: Context) {
             putInt("pitchSemitones", value.pitchSemitones)
             putBoolean("podcastNotifications", value.podcastNotifications)
             putString("youtubeAudioResolver", value.youtubeAudioResolver)
+            putBoolean("libraryFavoritesGrid", value.libraryFavoritesGrid)
+            putBoolean("libraryAlbumsGrid", value.libraryAlbumsGrid)
+            putBoolean("libraryArtistsGrid", value.libraryArtistsGrid)
+            putBoolean("libraryPlaylistsGrid", value.libraryPlaylistsGrid)
         }
         _preferences.value = value
     }

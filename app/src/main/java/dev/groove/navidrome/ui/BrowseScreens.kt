@@ -243,20 +243,8 @@ fun ArtistsScreen(api: Subsonic, back: () -> Unit, navigate: (String) -> Unit) {
 
 @Composable
 fun FavoritesScreen(model: GrooveModel, api: Subsonic, back: () -> Unit, navigate: (String) -> Unit, more: (Track) -> Unit) {
-    val revision by model.revision.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Favorites", back)
-        RemoteContent(api, BrowseKeys.favorites, revision, load = { api.favorites() }) { result ->
-            if (result.isEmpty) StateMessage("No favorites yet", "Star music to find it here.")
-            else {
-                if (result.tracks.isNotEmpty()) {
-                    OutlinedButton({ model.play(result.tracks, shuffle = true) }, Modifier.padding(horizontal = ScreenSide)) {
-                        Icon(Icons.Rounded.Shuffle, null, Modifier.padding(end = 6.dp))
-                        Text("Shuffle favorites")
-                    }
-                }
-                ResultsList(result, model, navigate, more)
-            }
-        }
+        FavoritesContent(model, api, navigate, more)
     }
 }
