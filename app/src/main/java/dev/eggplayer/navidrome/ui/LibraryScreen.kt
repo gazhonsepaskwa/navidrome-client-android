@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -85,7 +84,6 @@ fun LibraryScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Un
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library") {
             IconButton({ create = true }) { Icon(Icons.Rounded.Add, "New playlist") }
-            IconButton({ navigate("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = ScreenSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(LibraryFilter.entries) { choice ->
