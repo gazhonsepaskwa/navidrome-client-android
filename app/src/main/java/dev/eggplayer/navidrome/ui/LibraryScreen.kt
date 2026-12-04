@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
@@ -97,7 +96,6 @@ fun LibraryScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Un
             LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = ScreenSide),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 item { LibraryShortcut("Downloads", Icons.Rounded.Download) { navigate("downloads") } }
-                item { LibraryShortcut("Podcasts", Icons.Rounded.Podcasts) { navigate("podcasts") } }
             }
             FilledTonalIconButton({
                 model.preferences(when (filter) {

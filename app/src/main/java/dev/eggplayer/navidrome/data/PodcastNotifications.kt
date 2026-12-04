@@ -45,6 +45,13 @@ internal object PodcastNotifications {
         } else work.cancelUniqueWork(WORK)
     }
 
+    fun dismiss(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (notification in manager.activeNotifications) {
+            if (notification.notification.channelId == CHANNEL) manager.cancel(notification.tag, notification.id)
+        }
+    }
+
     fun post(context: Context, server: Server, show: PodcastShow, episodes: List<Track>) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
@@ -78,10 +85,10 @@ open class PodcastUpdatesWorker(context: Context, parameters: WorkerParameters) 
     override suspend fun doWork(): Result {
         val graph = applicationContext.appGraph
         val server = graph.settings.server.value ?: return Result.success()
-        if (!graph.settings.preferences.value.podcastNotifications) return Result.success()
+        if (!graph.settings.preferences.value.podcastAlertsEnabled) return Result.success()
         graph.podcasts.loadShows(server)
         for (batch in graph.podcasts.shows(server).value.orEmpty().chunked(4)) {
-            if (graph.settings.server.value !== server || !graph.settings.preferences.value.podcastNotifications) break
+            if (graph.settings.server.value !== server || !graph.settings.preferences.value.podcastAlertsEnabled) break
             coroutineScope {
                 batch.map { show -> async {
                     try {

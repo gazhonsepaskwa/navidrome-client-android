@@ -236,10 +236,11 @@ private val downloadOrders = listOf("title" to "Title", "artist" to "Artist", "n
 @Composable
 fun DownloadsScreen(model: EggPlayerModel, server: Server, back: () -> Unit) {
     val downloads by model.downloads.collectAsStateWithLifecycle()
+    val preferences by model.preferences.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf("title") }
     val context = LocalContext.current
-    val entries = remember(downloads, server.key, order) {
-        val mine = downloads.values.filter { it.account == server.key }
+    val entries = remember(downloads, server.key, order, preferences.showPodcasts) {
+        val mine = downloads.values.filter { it.account == server.key && (preferences.showPodcasts || !it.track.isEpisode) }
         when (order) {
             "newest" -> mine.sortedByDescending(SavedTrack::savedAt)
             "artist" -> mine.sortedWith(compareBy<SavedTrack> { it.track.artist.lowercase() }.thenBy { it.track.title.lowercase() })

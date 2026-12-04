@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.HorizontalDivider
@@ -89,12 +90,18 @@ import dev.eggplayer.navidrome.data.Track
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Rounded.Home), Search("Search", Icons.Rounded.Search), Library("Library", Icons.Rounded.LibraryMusic),
+    Podcasts("Podcasts", Icons.Rounded.Podcasts),
 }
 
 private data class Screen(val tab: Tab, val route: String?) {
     val type = route?.substringBefore('/')
     val isPlayer = type == "player"
     val fullScreen = type in setOf("player", "queue", "connection", "lyrics")
+}
+
+private fun String.isPodcastRoute() = when (substringBefore('/')) {
+    "podcasts", "podcasts-server", "podcast-rss", "podcast-server" -> true
+    else -> false
 }
 
 data class TrackMenu(val track: Track, val playlistId: String? = null, val playlistIndex: Int? = null)
@@ -119,14 +126,14 @@ fun EggPlayerApp(model: EggPlayerModel) {
             val current = server
             CompositionLocalProvider(LocalServer provides current) {
                 if (current == null) ConnectionScreen(model, null, onSaved = {})
-                else key(current.key) { LibraryApp(model, current) }
+                else key(current.key) { LibraryApp(model, current, prefs.showPodcasts) }
             }
         }
     }
 }
 
 @Composable
-private fun LibraryApp(model: EggPlayerModel, server: Server) {
+private fun LibraryApp(model: EggPlayerModel, server: Server, showPodcasts: Boolean) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var history by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var showPlayerLyrics by rememberSaveable { mutableStateOf(false) }
@@ -148,9 +155,10 @@ private fun LibraryApp(model: EggPlayerModel, server: Server) {
         model.saveOffline(tracks)
         if (!requestedNotifications) requestPermission()
     }
+    val requestPodcastNotifications: () -> Unit = { if (!requestedNotifications) requestPermission() }
     val snackbar = remember { SnackbarHostState() }
     val navigate: (String) -> Unit = { route ->
-        if (history.lastOrNull() != route) history = history + route
+        if ((showPodcasts || !route.isPodcastRoute()) && history.lastOrNull() != route) history = history + route
     }
     val back: () -> Unit = { history = history.dropLast(1) }
     val screen = Screen(tab, history.lastOrNull())
@@ -174,11 +182,17 @@ private fun LibraryApp(model: EggPlayerModel, server: Server) {
     val more: (Track) -> Unit = { trackMenu = TrackMenu(it) }
     LaunchedEffect(model) { model.messages.collect { snackbar.showSnackbar(it) } }
     val podcastDestination by model.podcastDestination.collectAsStateWithLifecycle()
-    LaunchedEffect(podcastDestination, server.key) {
+    LaunchedEffect(showPodcasts) {
+        if (!showPodcasts) {
+            if (tab == Tab.Podcasts) tab = Tab.Home
+            history = history.filterNot(String::isPodcastRoute)
+        }
+    }
+    LaunchedEffect(podcastDestination, server.key, showPodcasts) {
         val target = podcastDestination ?: return@LaunchedEffect
-        if (target.first == server.key) {
-            tab = Tab.Library
-            history = listOf("podcasts", "podcast-rss/${target.second}")
+        if (showPodcasts && target.first == server.key) {
+            tab = Tab.Podcasts
+            history = listOf("podcast-rss/${target.second}")
         }
         model.consumePodcastDestination()
     }
@@ -231,6 +245,7 @@ private fun LibraryApp(model: EggPlayerModel, server: Server) {
                         if (ink) HorizontalDivider()
                         NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                             for (item in Tab.entries) {
+                                if (item == Tab.Podcasts && !showPodcasts) continue
                                 NavigationBarItem(
                                     selected = displayed.tab == item,
                                     onClick = {
@@ -266,6 +281,7 @@ private fun LibraryApp(model: EggPlayerModel, server: Server) {
                             Tab.Home -> HomeScreen(model, api, navigate)
                             Tab.Search -> SearchScreen(model, api, navigate, more)
                             Tab.Library -> LibraryScreen(model, api, navigate)
+                            Tab.Podcasts -> PodcastsScreen(model, server, null, navigate, requestPodcastNotifications)
                         }
                     }
                 } else key(route) {
@@ -280,9 +296,7 @@ private fun LibraryApp(model: EggPlayerModel, server: Server) {
                         "favorites" -> FavoritesScreen(model, api, back, navigate)
                         "favorite-tracks" -> FavoriteTracksScreen(model, api, back, more)
                         "downloads" -> DownloadsScreen(model, server, back)
-                        "podcasts" -> PodcastsScreen(model, server, back, navigate) {
-                            if (!requestedNotifications) requestPermission()
-                        }
+                        "podcasts" -> PodcastsScreen(model, server, back, navigate, requestPodcastNotifications)
                         "podcasts-server" -> ServerPodcastsScreen(api, back, navigate)
                         "podcast-server" -> ServerPodcastScreen(model, api, id, back, more)
                         "podcast-rss" -> RssPodcastScreen(model, server, id, back, more)

@@ -146,7 +146,6 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit)
                         ),
                     )
                 }
-                item { FilterChip(false, { navigate("podcasts") }, { Text("Podcasts") }, shape = CircleShape) }
             }
         }
 

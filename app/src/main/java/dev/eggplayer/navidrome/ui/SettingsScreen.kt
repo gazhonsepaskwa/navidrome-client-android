@@ -194,15 +194,22 @@ fun SettingsScreen(model: EggPlayerModel, server: Server, back: () -> Unit, edit
             SettingSwitch("Scrobble to Navidrome", "Report plays automatically and sync offline listens later", prefs.scrobble) {
                 model.preferences(prefs.copy(scrobble = it))
             }
-            SettingSwitch("New podcast episodes", "Notifications for followed RSS feeds and YouTube channels",
-                prefs.podcastNotifications) {
-                model.preferences(prefs.copy(podcastNotifications = it))
-                if (it) requestNotifications()
-            }
-            CatalogRow("YouTube audio resolver", prefs.youtubeAudioResolver ?: DEFAULT_YOUTUBE_AUDIO_RESOLVER,
-                null, Icons.Rounded.Podcasts) { editResolver = true }
             SettingSwitch("Autoplay", "Continue with related tracks after the queue ends", prefs.autoplay) {
                 model.preferences(prefs.copy(autoplay = it))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = ScreenSide, vertical = 10.dp))
+            SectionHeader("Podcasts", Modifier.padding(vertical = 10.dp))
+            SettingSwitch("Show podcasts", "Show in navigation and on Home", prefs.showPodcasts) {
+                model.preferences(prefs.copy(showPodcasts = it))
+            }
+            if (prefs.showPodcasts) {
+                SettingSwitch("New podcast episodes", "Notifications for followed RSS feeds and YouTube channels",
+                    prefs.podcastNotifications) {
+                    model.preferences(prefs.copy(podcastNotifications = it))
+                    if (it) requestNotifications()
+                }
+                CatalogRow("YouTube audio resolver", prefs.youtubeAudioResolver ?: DEFAULT_YOUTUBE_AUDIO_RESOLVER,
+                    null, Icons.Rounded.Podcasts) { editResolver = true }
             }
         }
     }

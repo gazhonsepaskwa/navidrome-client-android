@@ -55,7 +55,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun PodcastsScreen(model: EggPlayerModel, server: Server, back: () -> Unit, navigate: (String) -> Unit,
+fun PodcastsScreen(model: EggPlayerModel, server: Server, back: (() -> Unit)?, navigate: (String) -> Unit,
     requestNotifications: () -> Unit) {
     val shows = followedPodcasts(model, server)
     var add by rememberSaveable { mutableStateOf<String?>(null) }
@@ -90,7 +90,7 @@ fun PodcastsScreen(model: EggPlayerModel, server: Server, back: () -> Unit, navi
     }
     if (add != null) AddFeedDialog(model, server, youtube = add == "youtube", close = { add = null }) {
         navigate("podcast-rss/${it.id}")
-        if (model.preferences.value.podcastNotifications) requestNotifications()
+        if (model.preferences.value.podcastAlertsEnabled) requestNotifications()
     }
 }
 

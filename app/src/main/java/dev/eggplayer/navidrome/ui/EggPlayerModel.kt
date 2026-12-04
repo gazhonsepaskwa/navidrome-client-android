@@ -90,8 +90,12 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
 
     init {
         viewModelScope.launch {
-            combine(server, preferences) { connected, prefs -> connected != null && prefs.podcastNotifications }
-                .distinctUntilChanged().collect { PodcastNotifications.schedule(app, it) }
+            combine(server, preferences) { connected, prefs ->
+                prefs.showPodcasts to (connected != null && prefs.podcastAlertsEnabled)
+            }.distinctUntilChanged().collect { (visible, alertsEnabled) ->
+                PodcastNotifications.schedule(app, alertsEnabled)
+                if (!visible) PodcastNotifications.dismiss(app)
+            }
         }
         viewModelScope.launch {
             try {

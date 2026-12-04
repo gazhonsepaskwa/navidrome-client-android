@@ -65,7 +65,10 @@ data class Preferences(
     val libraryAlbumsGrid: Boolean = true,
     val libraryArtistsGrid: Boolean = true,
     val libraryPlaylistsGrid: Boolean = true,
-)
+    val showPodcasts: Boolean = true,
+) {
+    val podcastAlertsEnabled get() = showPodcasts && podcastNotifications
+}
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences(InstalledData.SETTINGS, Context.MODE_PRIVATE)
@@ -86,6 +89,7 @@ class Settings(context: Context) {
             libraryAlbumsGrid = prefs.getBoolean("libraryAlbumsGrid", true),
             libraryArtistsGrid = prefs.getBoolean("libraryArtistsGrid", true),
             libraryPlaylistsGrid = prefs.getBoolean("libraryPlaylistsGrid", true),
+            showPodcasts = prefs.getBoolean("showPodcasts", true),
         )
     )
     val preferences = _preferences.asStateFlow()
@@ -125,6 +129,7 @@ class Settings(context: Context) {
             putBoolean("libraryAlbumsGrid", value.libraryAlbumsGrid)
             putBoolean("libraryArtistsGrid", value.libraryArtistsGrid)
             putBoolean("libraryPlaylistsGrid", value.libraryPlaylistsGrid)
+            putBoolean("showPodcasts", value.showPodcasts)
         }
         _preferences.value = value
     }

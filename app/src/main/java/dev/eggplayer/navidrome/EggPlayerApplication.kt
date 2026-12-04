@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -98,11 +99,16 @@ class AppGraph(val context: Context) {
     internal val artistUpdates by lazy { ArtistUpdates(publicHttp) }
     internal val lyricsSearch by lazy { LyricsSearch(publicHttp) }
     internal val lyricsStore by lazy { LyricsStore(context) }
-    val podcasts by lazy { PodcastStore(context, publicHttp) { server, show, episodes ->
-        if (settings.server.value === server && settings.preferences.value.podcastNotifications) {
-            PodcastNotifications.post(context, server, show, episodes)
+    val podcasts by lazy {
+        val main = ContextCompat.getMainExecutor(context)
+        PodcastStore(context, publicHttp) { server, show, episodes ->
+            main.execute {
+                if (settings.server.value === server && settings.preferences.value.podcastAlertsEnabled) {
+                    PodcastNotifications.post(context, server, show, episodes)
+                }
+            }
         }
-    } }
+    }
     private val youtubeHttp by lazy {
         publicHttp.newBuilder().addInterceptor(YouTubeAudio(publicHttp) { settings.preferences.value.youtubeAudioResolver }).build()
     }
