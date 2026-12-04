@@ -24,7 +24,10 @@ import kotlin.coroutines.resumeWithException
 
 class ServerException(message: String, val httpStatus: Int? = null, val code: Int? = null) : IOException(message)
 
-class Subsonic(val server: Server, private val http: OkHttpClient) {
+class Subsonic internal constructor(
+    val server: Server, private val http: OkHttpClient,
+    private val catalog: OfflineCatalog? = null, private val network: NetworkStatus? = null,
+) {
     private val mutations by lazy { http.newBuilder().retryOnConnectionFailure(false).build() }
 
     suspend fun ping() { call("ping") }
@@ -79,7 +82,10 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
                 batch.map { release -> async {
                     val cached = server.browseCache.entry(BrowseKeys.album(release.id))
                     cached.update { previous ->
-                        previous?.takeIf { release.songCount == null || it.tracks.size == release.songCount }
+                        previous?.takeIf {
+                            network?.connected?.value != false && server.reachable.value &&
+                                (release.songCount == null || it.tracks.size == release.songCount)
+                        }
                             ?: album(release.id)
                     }
                     checkNotNull(cached.value.value)
@@ -280,20 +286,37 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
         return parseLyrics(plain.orEmpty())
     }
 
-    private suspend fun call(
+    internal suspend fun call(
         endpoint: String,
         parameters: List<Pair<String, String>> = emptyList(),
         write: Boolean = false,
         client: String = CLIENT_NAME,
     ): JSONObject {
+        val connected = network?.connected?.value != false
+        if (!write && catalog != null && (!connected || !server.reachable.value)) {
+            catalog.response(server, endpoint, parameters)?.let { return it }
+        }
+        if (!connected) throw ServerException(
+            if (write || endpoint == "ping") "You’re offline."
+            else "This page isn’t saved yet. Connect to sync your library.",
+        )
         val request = if (write) {
             val form = FormBody.Builder().apply { parameters.forEach { (key, value) -> add(key, value) } }.build()
             Request.Builder().url(endpoint(server, endpoint, client = client)).post(form).build()
         } else {
             Request.Builder().url(endpoint(server, endpoint, parameters, client)).build()
         }
-        val raw = (if (write) mutations else http).newCall(request).read()
-        return withContext(Dispatchers.Default) {
+        val raw = try {
+            (if (write) mutations else http).newCall(request).read()
+        } catch (error: IOException) {
+            if (catalog != null && (error !is ServerException || (error.httpStatus ?: 0) >= 500)) {
+                server.reachable.value = false
+                if (!write) catalog.response(server, endpoint, parameters)?.let { return it }
+            }
+            throw error
+        }
+        if (catalog != null) server.reachable.value = true
+        val response = withContext(Dispatchers.Default) {
             val response = try {
                 JSONObject(raw).getJSONObject("subsonic-response")
             } catch (_: org.json.JSONException) {
@@ -306,6 +329,8 @@ class Subsonic(val server: Server, private val http: OkHttpClient) {
             }
             response
         }
+        if (!write) catalog?.remember(server, endpoint, parameters, response)
+        return response
     }
 
     companion object {

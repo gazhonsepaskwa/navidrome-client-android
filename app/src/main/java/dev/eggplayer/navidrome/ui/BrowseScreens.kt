@@ -137,12 +137,14 @@ fun SearchScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Uni
                 }
             }
         } else key(term) {
+            val online = LocalPlaybackAvailability.current.online
+            val resultLimit = if (online) limit.coerceAtMost(500) else limit
             LazyRow(contentPadding = PaddingValues(horizontal = ScreenSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(SearchFilter.entries) { choice ->
                     FilterChip(filter == choice, { filter = choice }, { Text(choice.label) })
                 }
             }
-            RemoteContent(api, BrowseKeys.search(term, limit), load = { delay(300); api.search(term, limit) }) { result ->
+            RemoteContent(api, BrowseKeys.search(term, resultLimit), load = { delay(300); api.search(term, resultLimit) }) { result ->
                 val shown = when (filter) {
                     SearchFilter.All -> result
                     SearchFilter.Tracks -> SearchResults(tracks = result.tracks)
@@ -150,9 +152,12 @@ fun SearchScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Uni
                     SearchFilter.Artists -> SearchResults(artists = result.artists)
                 }
                 if (shown.isEmpty) StateMessage("No results", "Try a different search or filter.")
-                else ResultsList(shown, model, navigate, more, onUse = rememberSearch,
-                    moreResults = if (limit < 500 && listOf(shown.tracks.size, shown.albums.size, shown.artists.size).any { it >= limit })
-                        ({ limit = (limit + 24).coerceAtMost(500) }) else null)
+                else {
+                    val hasMore = (!online || resultLimit < 500) &&
+                        listOf(shown.tracks.size, shown.albums.size, shown.artists.size).any { it >= resultLimit }
+                    ResultsList(shown, model, navigate, more, onUse = rememberSearch,
+                        moreResults = if (hasMore) ({ limit = resultLimit + 24 }) else null)
+                }
             }
         }
     }
@@ -259,7 +264,8 @@ internal fun FavoriteTracksScreen(model: EggPlayerModel, api: Subsonic, back: ()
             val tracks = result.tracks
             if (tracks.isEmpty()) StateMessage("No favorite tracks yet", "Star a track to see it here.")
             else {
-                OutlinedButton({ model.play(tracks, shuffle = true) }, Modifier.padding(horizontal = ScreenSide)) {
+                OutlinedButton({ model.play(tracks, shuffle = true) }, Modifier.padding(horizontal = ScreenSide),
+                    enabled = LocalPlaybackAvailability.current.canPlayAny(tracks)) {
                     Icon(Icons.Rounded.Shuffle, null, Modifier.padding(end = 6.dp))
                     Text("Shuffle favorite tracks")
                 }

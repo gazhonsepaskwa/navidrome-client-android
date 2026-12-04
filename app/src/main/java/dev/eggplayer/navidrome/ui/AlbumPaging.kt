@@ -62,7 +62,9 @@ internal fun loadAlbumPages(
     var moreError by remember(entry) { mutableStateOf<String?>(null) }
     var loadingMore by remember(entry) { mutableStateOf(false) }
 
-    LaunchedEffect(entry, api, *refreshKeys, retry) {
+    val online = LocalPlaybackAvailability.current.online
+    val catalogRevision = if (online) 0 else LocalCatalogRevision.current
+    LaunchedEffect(entry, api, online, catalogRevision, *refreshKeys, retry) {
         firstError = null
         try {
             entry.update { previous ->

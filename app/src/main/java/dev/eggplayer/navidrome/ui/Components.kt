@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import dev.eggplayer.navidrome.R
 import dev.eggplayer.navidrome.data.Album
@@ -82,7 +83,15 @@ import dev.eggplayer.navidrome.appGraph
 import kotlinx.coroutines.CancellationException
 
 val LocalServer = staticCompositionLocalOf<Server?> { null }
+internal val LocalPlaybackAvailability = staticCompositionLocalOf { PlaybackAvailability(true, emptySet()) }
+internal val LocalCatalogRevision = staticCompositionLocalOf { 0 }
 val ScreenSide = 22.dp
+
+internal data class PlaybackAvailability(val online: Boolean, private val downloaded: Set<String>) {
+    val hasDownloads get() = downloaded.isNotEmpty()
+    fun canPlay(track: Track) = track.hasAudio && (online || track.id in downloaded)
+    fun canPlayAny(tracks: List<Track>) = tracks.any(::canPlay)
+}
 
 @Composable
 fun SortMenu(options: List<Pair<String, String>>, current: String, select: (String) -> Unit) {
@@ -144,9 +153,12 @@ fun Cover(
     val scheme = MaterialTheme.colorScheme
     val border = if (ink) Modifier.border(1.dp, scheme.outline, shape) else Modifier
     val grayscale = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
-    val model = remember(server, id, pixels) {
+    val online = LocalPlaybackAvailability.current.online
+    val model = remember(server, id, pixels, online) {
         server?.let { context.appGraph.artwork(it, id, pixels) }?.let {
-            ImageRequest.Builder(context).data(it).crossfade(false).build()
+            ImageRequest.Builder(context).data(it).crossfade(false)
+                .networkCachePolicy(if (online) CachePolicy.ENABLED else CachePolicy.DISABLED)
+                .build()
         }
     }
     Box(modifier.clip(shape).background(scheme.surfaceContainerHigh).then(border), contentAlignment = Alignment.Center) {
@@ -216,9 +228,11 @@ fun TrackRow(
     index: Int? = null, onPlayNext: (() -> Unit)? = null, dimmed: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
+    val available = LocalPlaybackAvailability.current.canPlay(track)
     val row: @Composable (Modifier) -> Unit = { rowModifier ->
         Row(
-            rowModifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Play ${track.title}", onClick = onPlay)
+            rowModifier.fillMaxWidth().alpha(if (available) 1f else 0.45f)
+                .clickable(enabled = available, role = Role.Button, onClickLabel = "Play ${track.title}", onClick = onPlay)
                 .padding(start = ScreenSide, end = 8.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -232,10 +246,10 @@ fun TrackRow(
             }
             TextRows(track.title, subtitle, Modifier.weight(1f), active, dimmed)
             trailing()
-            if (onMore != null) IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options for ${track.title}") }
+            if (onMore != null && available) IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options for ${track.title}") }
         }
     }
-    if (onPlayNext != null && track.hasAudio && !track.isEpisode) SwipeToPlayNext(modifier, onPlayNext, row)
+    if (onPlayNext != null && available && !track.isEpisode) SwipeToPlayNext(modifier, onPlayNext, row)
     else row(modifier)
     if (LocalInk.current) HorizontalDivider(Modifier.padding(horizontal = ScreenSide))
 }
@@ -309,7 +323,9 @@ internal fun <T : Any> loadRemote(
     val value by entry.value.collectAsStateWithLifecycle()
     var retry by remember(entry) { mutableIntStateOf(0) }
     var error by remember(entry) { mutableStateOf<String?>(null) }
-    LaunchedEffect(entry, api, *refreshKeys, retry) {
+    val online = LocalPlaybackAvailability.current.online
+    val catalogRevision = if (online) 0 else LocalCatalogRevision.current
+    LaunchedEffect(entry, api, online, catalogRevision, *refreshKeys, retry) {
         error = null
         val succeeded = try {
             entry.update(load)

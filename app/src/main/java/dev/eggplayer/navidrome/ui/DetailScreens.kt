@@ -89,7 +89,14 @@ fun AlbumScreen(model: EggPlayerModel, api: Subsonic, id: String, back: () -> Un
 
 @Composable
 internal fun LibraryMixScreen(model: EggPlayerModel, api: Subsonic, back: () -> Unit, more: (Track) -> Unit) {
-    val (mix, retry) = loadRemote(api, BrowseKeys.libraryMix, load = api::libraryMix)
+    val availability = LocalPlaybackAvailability.current
+    val downloads by model.downloads.collectAsStateWithLifecycle()
+    val (mix, retry) = if (availability.online) {
+        loadRemote(api, BrowseKeys.libraryMix, load = api::libraryMix)
+    } else {
+        val tracks = remember(api.server.key, downloads) { model.downloadedTracks(api.server).shuffled().take(30) }
+        Remote.Ready(tracks) to {}
+    }
     val playback by model.playback.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library mix", back)
@@ -122,9 +129,10 @@ internal fun LibraryMixScreen(model: EggPlayerModel, api: Subsonic, back: () -> 
 fun PlaylistScreen(model: EggPlayerModel, api: Subsonic, id: String, back: () -> Unit,
     menu: (TrackMenu) -> Unit, download: (List<Track>) -> Unit) {
     val revision by model.revision.collectAsStateWithLifecycle()
+    val online = LocalPlaybackAvailability.current.online
     Column(Modifier.fillMaxSize()) {
         RemoteContent(api, BrowseKeys.playlist(id), revision, load = { api.playlist(id) }) { (playlist, tracks) ->
-            val editable = playlist.owner == api.server.user
+            val editable = online && playlist.owner == api.server.user
             var dropdown by remember { mutableStateOf(false) }
             var rename by remember { mutableStateOf(false) }
             var delete by remember { mutableStateOf(false) }
@@ -163,6 +171,8 @@ private fun CollectionList(model: EggPlayerModel, title: String, subtitle: Strin
     more: (Int, Track) -> Unit, download: (List<Track>) -> Unit, secondary: String? = null,
     onArtist: (() -> Unit)? = null, favorite: Pair<Boolean, () -> Unit>? = null, showTrackArtwork: Boolean = false) {
     val playback by model.playback.collectAsStateWithLifecycle()
+    val availability = LocalPlaybackAvailability.current
+    val canPlay = availability.canPlayAny(tracks)
     var filtering by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(tracks, query) {
@@ -190,18 +200,20 @@ private fun CollectionList(model: EggPlayerModel, title: String, subtitle: Strin
                 if (secondary != null) Text(secondary, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Button({ model.play(tracks) }, enabled = tracks.isNotEmpty()) {
+                    Button({ model.play(tracks) }, enabled = canPlay) {
                         Icon(Icons.Rounded.PlayArrow, null)
                         Text("Play")
                     }
-                    IconButton({ model.play(tracks, shuffle = true) }, enabled = tracks.isNotEmpty()) {
+                    IconButton({ model.play(tracks, shuffle = true) }, enabled = canPlay) {
                         Icon(Icons.Rounded.Shuffle, "Shuffle")
                     }
-                    IconButton({ download(tracks) }, enabled = tracks.isNotEmpty()) { Icon(Icons.Rounded.Download, "Download all") }
-                    IconButton({ model.enqueue(tracks) }, enabled = tracks.isNotEmpty()) {
+                    IconButton({ download(tracks) }, enabled = availability.online && tracks.isNotEmpty()) {
+                        Icon(Icons.Rounded.Download, "Download all")
+                    }
+                    IconButton({ model.enqueue(tracks) }, enabled = canPlay) {
                         Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Add collection to queue")
                     }
-                    if (favorite != null) IconButton(favorite.second) {
+                    if (favorite != null) IconButton(favorite.second, enabled = availability.online) {
                         Icon(if (favorite.first) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             if (favorite.first) "Remove from favorites" else "Add to favorites")
                     }
@@ -234,7 +246,7 @@ private val downloadOrders = listOf("title" to "Title", "artist" to "Artist", "n
 
 @OptIn(UnstableApi::class)
 @Composable
-fun DownloadsScreen(model: EggPlayerModel, server: Server, back: () -> Unit) {
+fun DownloadsScreen(model: EggPlayerModel, server: Server, back: (() -> Unit)?) {
     val downloads by model.downloads.collectAsStateWithLifecycle()
     val preferences by model.preferences.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf("title") }
@@ -262,7 +274,13 @@ fun DownloadsScreen(model: EggPlayerModel, server: Server, back: () -> Unit) {
     val available = remember(entries) { entries.filter(SavedTrack::complete).map(SavedTrack::track) }
     var remove by remember { mutableStateOf<Track?>(null) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Downloads", back) { if (entries.isNotEmpty()) SortMenu(downloadOrders, order) { order = it } }
+        if (back != null) {
+            ScreenHeader("Downloads", back) { if (entries.isNotEmpty()) SortMenu(downloadOrders, order) { order = it } }
+        } else if (entries.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(end = ScreenSide), horizontalArrangement = Arrangement.End) {
+                SortMenu(downloadOrders, order) { order = it }
+            }
+        }
         if (entries.isEmpty()) StateMessage("No downloads yet", "Download a track, album, or playlist for offline listening.")
         else LazyColumn(contentPadding = PaddingValues(bottom = 14.dp)) {
             if (available.isNotEmpty()) item {

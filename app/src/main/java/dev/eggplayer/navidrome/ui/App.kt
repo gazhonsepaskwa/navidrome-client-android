@@ -110,6 +110,9 @@ data class TrackMenu(val track: Track, val playlistId: String? = null, val playl
 fun EggPlayerApp(model: EggPlayerModel) {
     val prefs by model.preferences.collectAsStateWithLifecycle()
     val server by model.server.collectAsStateWithLifecycle()
+    val connected by model.graph.network.connected.collectAsStateWithLifecycle()
+    val savedDownloads by model.downloads.collectAsStateWithLifecycle()
+    val catalogRevision by model.graph.catalog.revision.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
     val systemDark = isSystemInDarkTheme()
     val dark = prefs.theme == ThemeMode.Night || (prefs.theme == ThemeMode.Dynamic && systemDark)
@@ -124,9 +127,26 @@ fun EggPlayerApp(model: EggPlayerModel) {
     EggPlayerTheme(prefs.theme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val current = server
-            CompositionLocalProvider(LocalServer provides current) {
-                if (current == null) ConnectionScreen(model, null, onSaved = {})
-                else key(current.key) { LibraryApp(model, current, prefs.showPodcasts) }
+            if (current == null) ConnectionScreen(model, null, onSaved = {})
+            else key(current.key) {
+                val reachable by current.reachable.collectAsStateWithLifecycle()
+                val online = connected && reachable
+                val downloaded = remember(current.key, savedDownloads) {
+                    savedDownloads.values.filter { it.account == current.key && it.complete }.map { it.track.id }.toSet()
+                }
+                LaunchedEffect(current, connected, reachable) {
+                    if (connected && !reachable) {
+                        while (!current.reachable.value) {
+                            kotlinx.coroutines.delay(5_000)
+                            model.checkConnection(current)
+                        }
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalServer provides current,
+                    LocalPlaybackAvailability provides PlaybackAvailability(online, downloaded),
+                    LocalCatalogRevision provides catalogRevision,
+                ) { LibraryApp(model, current, prefs.showPodcasts) }
             }
         }
     }

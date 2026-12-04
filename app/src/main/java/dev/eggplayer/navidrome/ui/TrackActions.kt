@@ -52,6 +52,7 @@ fun TrackActions(model: EggPlayerModel, selection: TrackMenu, close: () -> Unit,
     val downloads by model.downloads.collectAsStateWithLifecycle()
     val starred = overrides["id:${track.id}"] ?: track.starred
     val activeServer = LocalServer.current
+    val online = LocalPlaybackAvailability.current.online
     val downloaded = downloads["${activeServer?.key}:${track.id}"]?.complete == true
     ModalBottomSheet(close, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
         LazyColumn {
@@ -59,7 +60,7 @@ fun TrackActions(model: EggPlayerModel, selection: TrackMenu, close: () -> Unit,
                 TextRows(track.title, track.artist, Modifier.padding(horizontal = ScreenSide, vertical = 12.dp))
                 HorizontalDivider()
             }
-            if (track.onNavidrome) item {
+            if (track.onNavidrome && online) item {
                 MenuAction(if (starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     if (starred) "Remove from favorites" else "Add to favorites") {
                     close()
@@ -68,7 +69,7 @@ fun TrackActions(model: EggPlayerModel, selection: TrackMenu, close: () -> Unit,
             }
             item { MenuAction(Icons.Rounded.SkipNext, "Play next") { close(); model.enqueue(listOf(track), next = true) } }
             item { MenuAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") { close(); model.enqueue(listOf(track)) } }
-            if (!track.isEpisode) item {
+            if (!track.isEpisode && online) item {
                 MenuAction(Icons.Rounded.Radio, "Start track radio") {
                     close()
                     model.playRadio(track)
@@ -81,15 +82,17 @@ fun TrackActions(model: EggPlayerModel, selection: TrackMenu, close: () -> Unit,
                         navigate("track/${track.id}")
                     }
                 }
-                item { MenuAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); addToPlaylist(track) } }
+                if (online) item {
+                    MenuAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); addToPlaylist(track) }
+                }
             }
-            if (track.canDownload || downloaded) item {
+            if ((online && track.canDownload) || downloaded) item {
                 if (downloaded) MenuAction(Icons.Rounded.Delete, "Remove download") { close(); model.removeOffline(track) }
                 else MenuAction(Icons.Rounded.Download, "Download") { close(); download(track) }
             }
             track.albumId?.let { item { MenuAction(Icons.Rounded.Album, "Go to album") { close(); navigate("album/$it") } } }
             track.artistId?.let { item { MenuAction(Icons.Rounded.Person, "Go to artist") { close(); navigate("artist/$it") } } }
-            if (selection.playlistId != null && selection.playlistIndex != null) item {
+            if (online && selection.playlistId != null && selection.playlistIndex != null) item {
                 MenuAction(Icons.Rounded.Delete, "Remove from playlist") {
                     close()
                     model.action {

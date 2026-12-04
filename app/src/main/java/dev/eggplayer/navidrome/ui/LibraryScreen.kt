@@ -24,7 +24,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
@@ -61,6 +60,7 @@ private enum class LibraryFilter(val label: String) {
     Playlists("Playlists"), Albums("Albums"), Artists("Artists"),
     // Older builds saved Favorites as All.
     All("Favorites"),
+    Downloads("Downloads"),
 }
 
 private data class LibraryEntry(
@@ -74,33 +74,35 @@ fun LibraryScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Un
     var create by rememberSaveable { mutableStateOf(false) }
     val preferences by model.preferences.collectAsStateWithLifecycle()
     val revision by model.revision.collectAsStateWithLifecycle()
+    val online = LocalPlaybackAvailability.current.online
     val grid = when (filter) {
         LibraryFilter.All -> preferences.libraryFavoritesGrid
         LibraryFilter.Albums -> preferences.libraryAlbumsGrid
         LibraryFilter.Artists -> preferences.libraryArtistsGrid
         LibraryFilter.Playlists -> preferences.libraryPlaylistsGrid
+        LibraryFilter.Downloads -> false
     }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library") {
-            IconButton({ create = true }) { Icon(Icons.Rounded.Add, "New playlist") }
+            IconButton({ create = true }, enabled = online) { Icon(Icons.Rounded.Add, "New playlist") }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = ScreenSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(LibraryFilter.entries) { choice ->
                 FilterChip(choice == filter, { filter = choice }, { Text(choice.label) }, shape = CircleShape)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(end = ScreenSide), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = ScreenSide),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                item { LibraryShortcut("Downloads", Icons.Rounded.Download) { navigate("downloads") } }
-            }
+        if (filter != LibraryFilter.Downloads) Row(
+            Modifier.fillMaxWidth().padding(end = ScreenSide),
+            horizontalArrangement = Arrangement.End,
+        ) {
             FilledTonalIconButton({
                 model.preferences(when (filter) {
                     LibraryFilter.All -> preferences.copy(libraryFavoritesGrid = !grid)
                     LibraryFilter.Albums -> preferences.copy(libraryAlbumsGrid = !grid)
                     LibraryFilter.Artists -> preferences.copy(libraryArtistsGrid = !grid)
                     LibraryFilter.Playlists -> preferences.copy(libraryPlaylistsGrid = !grid)
+                    LibraryFilter.Downloads -> preferences
                 })
             }) {
                 val nextLayout = if (grid) "list" else "grid"
@@ -111,6 +113,7 @@ fun LibraryScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Un
         key(filter) {
             when (filter) {
                 LibraryFilter.All -> FavoritesContent(model, api, navigate, grid)
+                LibraryFilter.Downloads -> DownloadsScreen(model, api.server, back = null)
                 LibraryFilter.Albums -> LibraryAlbums(api, revision, grid, navigate)
                 LibraryFilter.Artists -> RemoteContent(api, BrowseKeys.artists, revision, load = { api.artists() }) { artists ->
                     if (artists.isEmpty()) StateMessage("No artists yet")
@@ -220,14 +223,6 @@ private fun Artist.libraryEntry() = LibraryEntry("artist/$id", name, "", cover, 
 
 private fun Playlist.libraryEntry() = LibraryEntry("playlist/$id", name,
     if (count == 1) "1 track" else "$count tracks", cover, Icons.AutoMirrored.Rounded.PlaylistPlay)
-
-@Composable
-private fun LibraryShortcut(label: String, icon: ImageVector, open: () -> Unit) {
-    TextButton(open, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        Icon(icon, null, Modifier.padding(end = 5.dp).size(20.dp))
-        Text(label)
-    }
-}
 
 @Composable
 private fun LibraryCatalogItem(entry: LibraryEntry, grid: Boolean, open: () -> Unit) {

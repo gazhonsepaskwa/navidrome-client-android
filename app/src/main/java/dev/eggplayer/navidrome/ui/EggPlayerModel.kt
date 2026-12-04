@@ -31,11 +31,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 data class Playback(
     val queue: List<Track> = emptyList(),
@@ -89,6 +91,18 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
     private var controller: MediaController? = null
 
     init {
+        viewModelScope.launch {
+            server.collectLatest { current ->
+                if (current == null) return@collectLatest
+                graph.catalog.schedule(current)
+                var previous: Boolean? = null
+                combine(graph.network.connected, current.reachable) { connected, reachable -> connected && reachable }
+                    .distinctUntilChanged().collect { online ->
+                        if (online && previous == false) graph.catalog.schedule(current, force = true)
+                        previous = online
+                    }
+            }
+        }
         viewModelScope.launch {
             combine(server, preferences) { connected, prefs ->
                 prefs.showPodcasts to (connected != null && prefs.podcastAlertsEnabled)
@@ -155,18 +169,45 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
     fun preferences(value: Preferences) = graph.settings.update(value)
     fun refresh() { _revision.value += 1 }
 
+    internal suspend fun checkConnection(server: Server) {
+        try {
+            graph.api(server).ping()
+        } catch (_: IOException) {
+            // Browse screens keep using the saved catalog while the server is unreachable.
+        }
+    }
+
+    internal fun syncOfflineLibrary(server: Server) = graph.catalog.schedule(server, force = true)
+
     fun albumPlay(id: String) = action {
         val tracks = album(id).tracks
         if (this.server.key == this@EggPlayerModel.server.value?.key) play(tracks)
     }
 
-    fun playLibraryMix() = playSelection("No tracks in this mix.") {
-        val mix = server.browseCache.entry(BrowseKeys.libraryMix)
-        mix.update(::libraryMix)
-        mix.value.value.orEmpty()
+    fun playLibraryMix() {
+        val current = server.value ?: return
+        if (!graph.isOnline(current)) {
+            play(downloadedTracks(current).shuffled().take(30))
+            return
+        }
+        playSelection("No tracks in this mix.") {
+            val mix = server.browseCache.entry(BrowseKeys.libraryMix)
+            mix.update(::libraryMix)
+            mix.value.value.orEmpty()
+        }
     }
 
-    fun playGenre(genre: String) = playSelection("No tracks in this genre.") { randomSongs(genre) }
+    fun playGenre(genre: String) {
+        val current = server.value ?: return
+        if (graph.isOnline(current)) playSelection("No tracks in this genre.") { randomSongs(genre) }
+        else {
+            val tracks = downloadedTracks(current).filter { it.genre.equals(genre, ignoreCase = true) }
+            if (tracks.isEmpty()) notify("No downloaded tracks in this genre.") else play(tracks, shuffle = true)
+        }
+    }
+
+    internal fun downloadedTracks(server: Server) = downloads.value.values.asSequence()
+        .filter { it.account == server.key && it.complete }.map { it.track }.toList()
 
     fun playRadio(seed: Track) = playSelection("No related tracks are available.") {
         val related = radio(seed, emptySet())
@@ -186,16 +227,28 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
         if (tracks.isEmpty()) notify("No tracks found for this search.") else play(tracks)
     }
 
-    fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
+    fun play(tracks: List<Track>, index: Int? = null, shuffle: Boolean = false) {
         val currentServer = server.value ?: return
         val player = ready() ?: return
-        if (tracks.isEmpty() || tracks.any { !it.hasAudio }) return
+        if (tracks.isEmpty()) return
+        val selected = index?.coerceIn(tracks.indices)
+        val online = graph.isOnline(currentServer)
+        if (online && tracks.any { !it.hasAudio }) return
+        val available = if (online) tracks else tracks.filter { graph.offline.isComplete(currentServer, it) }
+        if (available.isEmpty() || (!online && selected != null && !graph.offline.isComplete(currentServer, tracks[selected]))) {
+            notify("Only downloaded tracks can play offline.")
+            return
+        }
         player.shuffleModeEnabled = shuffle
-        val items = tracks.map { graph.item(currentServer, it) }
+        val items = available.map { graph.item(currentServer, it) }
         if (shuffle) player.setMediaItems(items)
         else {
-            val start = index.coerceIn(tracks.indices)
-            val position = tracks[start].takeIf { it.isEpisode }?.let { graph.podcasts.position(currentServer, it) }
+            val start = when {
+                selected == null -> 0
+                online -> selected
+                else -> (0 until selected).count { graph.offline.isComplete(currentServer, tracks[it]) }
+            }
+            val position = available[start].takeIf { it.isEpisode }?.let { graph.podcasts.position(currentServer, it) }
             player.setMediaItems(items, start, position?.takeIf { it > 0 } ?: C.TIME_UNSET)
         }
         player.prepare()
@@ -212,7 +265,12 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
         val currentServer = server.value ?: return
         val player = ready() ?: return
         if (tracks.isEmpty() || tracks.any { !it.hasAudio }) return
-        val items = tracks.map { graph.item(currentServer, it) }
+        val available = if (graph.isOnline(currentServer)) tracks else tracks.filter { graph.offline.isComplete(currentServer, it) }
+        if (available.isEmpty()) {
+            notify("Only downloaded tracks can play offline.")
+            return
+        }
+        val items = available.map { graph.item(currentServer, it) }
         val index = if (next && player.mediaItemCount > 0) player.currentMediaItemIndex + 1 else player.mediaItemCount
         player.addMediaItems(index, items)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -224,6 +282,10 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
         if (player.playWhenReady && player.playerError == null && player.playbackState != Player.STATE_ENDED) {
             player.pause()
         } else {
+            if (player.currentMediaItem?.track()?.let { !trackPlayable(it) } == true) {
+                notify("Only downloaded tracks can play offline.")
+                return
+            }
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
             player.play()
@@ -259,10 +321,16 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
     fun select(index: Int) {
         controller?.let {
             if (index !in 0 until it.mediaItemCount) return
+            if (it.getMediaItemAt(index).track()?.let { track -> !trackPlayable(track) } == true) return
             it.seekToDefaultPosition(index)
             if (it.playbackState == Player.STATE_IDLE) it.prepare()
             it.play()
         }
+    }
+
+    private fun trackPlayable(track: Track): Boolean {
+        val currentServer = server.value ?: return false
+        return track.hasAudio && (graph.isOnline(currentServer) || graph.offline.isComplete(currentServer, track))
     }
     fun removeQueue(index: Int) {
         controller?.let { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) }

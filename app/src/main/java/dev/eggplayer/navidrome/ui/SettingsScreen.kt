@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -62,12 +63,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.WorkInfo
 import dev.eggplayer.navidrome.R
 import dev.eggplayer.navidrome.data.Server
 import dev.eggplayer.navidrome.data.StreamQuality
 import dev.eggplayer.navidrome.data.ThemeMode
 import dev.eggplayer.navidrome.data.DEFAULT_YOUTUBE_AUDIO_RESOLVER
 import dev.eggplayer.navidrome.data.youtubeResolverUrl
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun ConnectionScreen(model: EggPlayerModel, previous: Server?, onBack: (() -> Unit)? = null, onSaved: () -> Unit) {
@@ -168,6 +172,7 @@ fun SettingsScreen(model: EggPlayerModel, server: Server, back: () -> Unit, edit
             SectionHeader("Server", Modifier.padding(vertical = 13.dp))
             CatalogRow(server.url.host, server.user, null, Icons.Rounded.Dns, edit)
             TextButton({ disconnect = true }, Modifier.padding(horizontal = ScreenSide)) { Text("Disconnect") }
+            OfflineLibrarySettings(model, server)
             HorizontalDivider(Modifier.padding(horizontal = ScreenSide, vertical = 10.dp))
             SectionHeader("Appearance", Modifier.padding(vertical = 10.dp))
             ThemeChoices(prefs.theme, Modifier.padding(horizontal = ScreenSide)) { model.preferences(prefs.copy(theme = it)) }
@@ -237,6 +242,31 @@ fun SettingsScreen(model: EggPlayerModel, server: Server, back: () -> Unit, edit
         text = { Text("Reconnect with the same address and username to access your saved queue and downloads.") },
         dismissButton = { TextButton({ disconnect = false }) { Text("Cancel") } },
         confirmButton = { TextButton({ disconnect = false; model.disconnect() }) { Text("Disconnect") } })
+}
+
+@Composable
+private fun OfflineLibrarySettings(model: EggPlayerModel, server: Server) {
+    val catalog = model.graph.catalog
+    val jobs by remember(server.key) { catalog.work(server) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val revision = LocalCatalogRevision.current
+    val syncedAt by produceState<Long?>(null, server.key, revision) { value = catalog.syncedAt(server) }
+    val lastSync = syncedAt
+    val online = LocalPlaybackAvailability.current.online
+    val status = when {
+        jobs.any { it.state == WorkInfo.State.RUNNING } -> "Syncing library metadata…"
+        !online && lastSync != null -> "Library saved on this device"
+        !online -> "Connect to save your library"
+        jobs.any { !it.state.isFinished } -> "Waiting to sync library metadata"
+        lastSync == null -> "Save your library for offline browsing and search"
+        else -> "Last synced ${DateFormat.getDateTimeInstance().format(Date(lastSync))}"
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = ScreenSide, vertical = 6.dp)) {
+        Text("Offline library", style = MaterialTheme.typography.titleMedium)
+        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton({ model.syncOfflineLibrary(server) }, enabled = online && jobs.none { it.state == WorkInfo.State.RUNNING }) {
+            Text("Sync now")
+        }
+    }
 }
 
 @Composable

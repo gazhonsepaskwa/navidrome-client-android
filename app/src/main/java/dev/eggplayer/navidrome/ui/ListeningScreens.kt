@@ -194,6 +194,7 @@ fun RecentTracksScreen(model: EggPlayerModel, server: Server, back: () -> Unit, 
 @Composable
 fun TrackDetailsScreen(model: EggPlayerModel, api: Subsonic, id: String, back: () -> Unit) {
     val revision by model.revision.collectAsStateWithLifecycle()
+    val online = LocalPlaybackAvailability.current.online
     val trackKey = BrowseKeys.song(id)
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Track details", back)
@@ -217,7 +218,7 @@ fun TrackDetailsScreen(model: EggPlayerModel, api: Subsonic, id: String, back: (
                     }
                 }
                 item {
-                    OutlinedButton({ rate = true }) {
+                    OutlinedButton({ rate = true }, enabled = online) {
                         Icon(Icons.Rounded.StarBorder, null, Modifier.padding(end = 6.dp))
                         Text(track.rating?.takeIf { it > 0 }?.let { "Your rating · $it of 5" } ?: "Rate track")
                     }

@@ -22,6 +22,7 @@ class Server private constructor(val url: HttpUrl, val user: String, val passwor
     val key = digest("SHA-256", "$url\n$user").take(32)
     internal val browseCache = BrowseCache()
     internal val podcastShows = CachedBrowseResult<List<PodcastShow>>()
+    internal val reachable = MutableStateFlow(true)
     @Volatile internal var queueByIndex = true
 
     companion object {

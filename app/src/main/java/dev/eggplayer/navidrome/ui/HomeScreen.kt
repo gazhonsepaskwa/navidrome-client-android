@@ -95,6 +95,7 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit,
     var pendingShelves by remember(api.server) { mutableStateOf(emptySet<String>()) }
     var refreshFailed by remember(api.server) { mutableStateOf(false) }
     val request = refresh
+    val availability = LocalPlaybackAvailability.current
     fun shelfLoaded(order: String, succeeded: Boolean) {
         if (request != refresh || order !in pendingShelves) return
         if (!succeeded) refreshFailed = true
@@ -106,6 +107,7 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit,
         else {
             refreshFailed = false
             pendingShelves = if (showPodcasts) HomeShelves + PODCAST_SHELF else HomeShelves
+            if (availability.online) model.graph.catalog.schedule(api.server)
             refresh++
             true
         }
@@ -180,6 +182,7 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit,
                         "Library mix", "Shuffle tracks from your library",
                         mixAlbum.cover,
                         onClick = { navigate("library-mix") }, onPlay = model::playLibraryMix, playLabel = "Play shuffle mix",
+                        playEnabled = availability.online || availability.hasDownloads,
                     )
                 }
                 if (podcastEpisodes.isNotEmpty()) item(PODCAST_SHELF) {
@@ -292,6 +295,7 @@ private fun HomePodcastCards(episodes: List<UnfinishedPodcastEpisode>, model: Eg
                 playLabel = if (started) "Resume ${episode.title}" else "Play ${episode.title}",
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 outlined = true, fallback = Icons.Rounded.Podcasts,
+                playEnabled = LocalPlaybackAvailability.current.canPlay(episode),
             )
         }
         if (episodes.size > 1) {
@@ -379,7 +383,7 @@ internal fun PickTile(title: String, icon: ImageVector, cover: String?, modifier
 private fun HomeActionCard(title: String, subtitle: String, cover: String?,
     onClick: () -> Unit, onPlay: () -> Unit, playLabel: String,
     modifier: Modifier = Modifier.fillMaxWidth().padding(start = ScreenSide, end = ScreenSide, top = 17.dp, bottom = 8.dp),
-    outlined: Boolean = false, fallback: ImageVector = Icons.Rounded.Shuffle) {
+    outlined: Boolean = false, fallback: ImageVector = Icons.Rounded.Shuffle, playEnabled: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val ink = LocalInk.current
     Surface(
@@ -400,7 +404,7 @@ private fun HomeActionCard(title: String, subtitle: String, cover: String?,
                 Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            FilledIconButton(onPlay) { Icon(Icons.Rounded.PlayArrow, playLabel) }
+            FilledIconButton(onPlay, enabled = playEnabled) { Icon(Icons.Rounded.PlayArrow, playLabel) }
         }
     }
 }

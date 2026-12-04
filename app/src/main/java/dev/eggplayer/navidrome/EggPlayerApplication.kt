@@ -21,6 +21,8 @@ import dev.eggplayer.navidrome.data.ListeningHistory
 import dev.eggplayer.navidrome.data.LyricsSearch
 import dev.eggplayer.navidrome.data.LyricsStore
 import dev.eggplayer.navidrome.data.MediaAddress
+import dev.eggplayer.navidrome.data.NetworkStatus
+import dev.eggplayer.navidrome.data.OfflineCatalog
 import dev.eggplayer.navidrome.data.PlaybackSync
 import dev.eggplayer.navidrome.data.PodcastStore
 import dev.eggplayer.navidrome.data.PodcastNotifications
@@ -62,6 +64,8 @@ val Context.appGraph get() = (applicationContext as EggPlayerApplication).graph
 @OptIn(UnstableApi::class)
 class AppGraph(val context: Context) {
     val settings = Settings(context)
+    internal val network by lazy { NetworkStatus(context) }
+    internal val catalog by lazy { OfflineCatalog(context) }
     val queue = QueueStore(context)
     val history = ListeningHistory(context)
     val scrobbles by lazy { ScrobbleQueue(context) }
@@ -129,7 +133,9 @@ class AppGraph(val context: Context) {
     val offline by lazy { OfflineStore(this) }
 
     fun api(server: Server = requireNotNull(settings.server.value) { "Connect your Navidrome server first." }) =
-        Subsonic(server, http)
+        Subsonic(server, http, catalog, network)
+
+    internal fun isOnline(server: Server) = network.connected.value && server.reachable.value
 
     fun artwork(server: Server, cover: String?, size: Int): String? =
         cover?.let { (podcastArtwork(it) ?: MediaAddress.url(server, "cover", it, size)).toString() }
