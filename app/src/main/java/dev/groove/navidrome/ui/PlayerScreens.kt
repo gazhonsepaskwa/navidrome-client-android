@@ -1,7 +1,6 @@
 package dev.groove.navidrome.ui
 
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -65,7 +64,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,22 +88,21 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback, back: () -> Unit,
-    navigate: (String) -> Unit, more: (Track) -> Unit) {
+    navigate: (String) -> Unit, more: (Track) -> Unit,
+    showLyrics: Boolean, onShowLyricsChange: (Boolean) -> Unit) {
     val track = playback.current
     val preferences by model.preferences.collectAsStateWithLifecycle()
     val timer by model.sleepTimer.collectAsStateWithLifecycle()
     var showTimer by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     var showPitch by remember { mutableStateOf(false) }
-    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showLyricsOptions by remember(track?.id) { mutableStateOf(false) }
     val lyricsVisible = showLyrics && track?.isEpisode == false
-    BackHandler(lyricsVisible) { showLyrics = false }
     val colors = MaterialTheme.colorScheme
     val background = if (LocalInk.current) Modifier.background(colors.background) else
         Modifier.background(Brush.verticalGradient(listOf(colors.surfaceContainerHigh, colors.background)))
     FullScreen(background) {
-        ScreenHeader("Now playing", { if (lyricsVisible) showLyrics = false else back() }) {
+        ScreenHeader("Now playing", back) {
             if (track != null) IconButton({ more(track) }) { Icon(Icons.Rounded.MoreVert, "Track options") }
         }
         if (track == null) StateMessage("Nothing is playing", "Choose a track from your library.")
@@ -173,8 +170,8 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
                 Column {
                     val centeredChips = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = centeredChips) {
-                        if (!track.isEpisode) LyricsChip(lyricsVisible, { showLyrics = !showLyrics }) {
-                            showLyrics = true
+                        if (!track.isEpisode) LyricsChip(lyricsVisible, { onShowLyricsChange(!showLyrics) }) {
+                            onShowLyricsChange(true)
                             showLyricsOptions = true
                         }
                         FilterChip(false, { navigate("queue") }, { Text("Queue") },
