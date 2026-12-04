@@ -109,7 +109,8 @@ internal fun PlayerScreen(model: GrooveModel, api: Subsonic, playback: Playback,
         else Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = ScreenSide, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(17.dp)) {
-                NowPlayingArtwork(model, api, track, playback, lyricsVisible, showLyricsOptions) {
+                NowPlayingArtwork(model, api, track, playback, lyricsVisible, showLyricsOptions,
+                    onOpenLyrics = { onShowLyricsChange(true) }) {
                     showLyricsOptions = false
                 }
                 val stars by model.stars.collectAsStateWithLifecycle()
@@ -234,7 +235,7 @@ private fun LyricsChip(active: Boolean, onClick: () -> Unit, onLongClick: () -> 
 
 @Composable
 private fun NowPlayingArtwork(model: GrooveModel, api: Subsonic, track: Track, playback: Playback, lyrics: Boolean,
-    showLyricsOptions: Boolean, dismissLyricsOptions: () -> Unit) {
+    showLyricsOptions: Boolean, onOpenLyrics: () -> Unit, dismissLyricsOptions: () -> Unit) {
     val ink = LocalInk.current
     AnimatedContent(
         targetState = lyrics,
@@ -246,8 +247,16 @@ private fun NowPlayingArtwork(model: GrooveModel, api: Subsonic, track: Track, p
         },
         label = "Cover and lyrics",
     ) { showLyrics ->
-        if (showLyrics) LyricsPanel(model, api, track, playback, showLyricsOptions && lyrics, dismissLyricsOptions)
-        else Cover(track.cover, Modifier.fillMaxSize(), 900, RoundedCornerShape(22.dp))
+        if (showLyrics) {
+            LyricsPanel(model, api, track, playback, showLyricsOptions && lyrics, dismissLyricsOptions)
+        } else {
+            val shape = RoundedCornerShape(22.dp)
+            val modifier = Modifier.fillMaxSize()
+            val coverModifier = if (track.isEpisode || lyrics) modifier else modifier.clip(shape)
+                .clickable(role = Role.Button, onClickLabel = "Show lyrics", onClick = onOpenLyrics)
+                .semantics { contentDescription = "Cover art" }
+            Cover(track.cover, coverModifier, 900, shape)
+        }
     }
 }
 
