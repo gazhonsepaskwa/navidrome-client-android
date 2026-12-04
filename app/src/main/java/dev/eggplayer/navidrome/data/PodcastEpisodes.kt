@@ -3,6 +3,15 @@ package dev.eggplayer.navidrome.data
 import java.text.Normalizer
 
 internal data class MergedPodcastEpisodes(val episodes: List<Track>, val aliases: Map<String, String>)
+internal data class UnfinishedPodcastEpisode(val show: PodcastShow, val episode: Track, val position: Long)
+
+internal fun latestUnfinishedEpisodes(shows: List<PodcastShow>, position: (Track) -> Long): List<UnfinishedPodcastEpisode> =
+    shows.mapNotNull { show ->
+        val latest = show.episodes.asSequence().filter(Track::hasAudio).maxByOrNull(Track::episodePublishedAt)
+            ?: return@mapNotNull null
+        val progress = position(latest)
+        if (progress < 0L) null else UnfinishedPodcastEpisode(show, latest, progress)
+    }.sortedByDescending { it.episode.episodePublishedAt }
 
 private val titleSeparators = Regex("[^\\p{L}\\p{M}\\p{N}]+")
 

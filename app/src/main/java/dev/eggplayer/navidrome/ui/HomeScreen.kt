@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +47,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -63,22 +68,28 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.eggplayer.navidrome.R
 import dev.eggplayer.navidrome.data.Album
 import dev.eggplayer.navidrome.data.BrowseKeys
+import dev.eggplayer.navidrome.data.Server
 import dev.eggplayer.navidrome.data.Subsonic
+import dev.eggplayer.navidrome.data.UnfinishedPodcastEpisode
+import dev.eggplayer.navidrome.data.latestUnfinishedEpisodes
 
 private enum class HomeFeed(val label: String) {
     All("All"), Recent("Recently played"), New("New additions"),
 }
 
 private val HomeShelves = setOf("newest", "recent", "frequent")
+private const val PODCAST_SHELF = "podcasts"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit) {
+fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit, showPodcasts: Boolean) {
     var feed by rememberSaveable { mutableStateOf(HomeFeed.All) }
     var refresh by remember(api.server) { mutableIntStateOf(0) }
     var pendingShelves by remember(api.server) { mutableStateOf(emptySet<String>()) }
@@ -94,7 +105,7 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit)
         if (pendingShelves.isNotEmpty()) false
         else {
             refreshFailed = false
-            pendingShelves = HomeShelves
+            pendingShelves = if (showPodcasts) HomeShelves + PODCAST_SHELF else HomeShelves
             refresh++
             true
         }
@@ -105,6 +116,9 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit)
         onLoadComplete = { shelfLoaded("recent", it) }, load = { api.albums("recent", 12) })
     val (frequent, _) = loadRemote(api, BrowseKeys.shelf("frequent"), request,
         onLoadComplete = { shelfLoaded("frequent", it) }, load = { api.albums("frequent", 12) })
+    val podcastEpisodes = if (showPodcasts) homePodcastEpisodes(model, api.server, request) {
+        shelfLoaded(PODCAST_SHELF, it)
+    } else emptyList()
     val additions = (fresh as? Remote.Ready)?.value.orEmpty()
     val recents = (recent as? Remote.Ready)?.value.orEmpty()
     val mostPlayed = (frequent as? Remote.Ready)?.value.orEmpty()
@@ -167,6 +181,9 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit)
                         mixAlbum.cover,
                         onClick = { navigate("library-mix") }, onPlay = model::playLibraryMix, playLabel = "Play shuffle mix",
                     )
+                }
+                if (podcastEpisodes.isNotEmpty()) item(PODCAST_SHELF) {
+                    HomePodcastCards(podcastEpisodes, model, navigate)
                 }
                 albumShelf(mostPlayed, "Most played", { navigate("albums/frequent") }, openAlbum)
                 albumShelf(additions, "New in your library", { navigate("albums/newest") }, openAlbum)
@@ -237,6 +254,63 @@ fun HomeScreen(model: EggPlayerModel, api: Subsonic, navigate: (String) -> Unit)
 }
 
 @Composable
+private fun homePodcastEpisodes(model: EggPlayerModel, server: Server, refresh: Int,
+    onRefreshComplete: (Boolean) -> Unit): List<UnfinishedPodcastEpisode> {
+    val store = model.graph.podcasts
+    val shows by remember(server) { store.shows(server) }.collectAsStateWithLifecycle()
+    val revision by store.positionRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(server, refresh) {
+        val refreshed = store.refreshFollowed(server) {
+            model.server.value === server && model.preferences.value.showPodcasts
+        }
+        onRefreshComplete(refreshed)
+    }
+    return remember(server, shows, revision) {
+        latestUnfinishedEpisodes(shows.orEmpty()) { store.position(server, it) }
+    }
+}
+
+@Composable
+private fun HomePodcastCards(episodes: List<UnfinishedPodcastEpisode>, model: EggPlayerModel, navigate: (String) -> Unit) {
+    val pager = rememberPagerState { episodes.size }
+    val playback by model.playback.collectAsStateWithLifecycle()
+    Column(Modifier.padding(top = 8.dp, bottom = 8.dp)) {
+        SectionHeader("Podcasts")
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = ScreenSide),
+            pageSpacing = 10.dp,
+            key = { episodes[it].show.id },
+        ) { index ->
+            val (show, episode, position) = episodes[index]
+            val started = position > 0L || playback.current?.id == episode.id &&
+                (playback.playWhenReady || playback.position > 0L)
+            val status = if (started) "Continue where you left off" else "New"
+            HomeActionCard(
+                episode.title, "$status · ${show.title}", episode.cover ?: show.cover,
+                onClick = { navigate("podcast-rss/${show.id}") }, onPlay = { model.playEpisode(episode) },
+                playLabel = if (started) "Resume ${episode.title}" else "Play ${episode.title}",
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                outlined = true, fallback = Icons.Rounded.Podcasts,
+            )
+        }
+        if (episodes.size > 1) {
+            val selected = pager.settledPage.coerceIn(episodes.indices)
+            val visibleDots = episodes.size.coerceAtMost(7)
+            val offset = (selected - visibleDots / 2).coerceIn(0, episodes.size - visibleDots)
+            val colors = MaterialTheme.colorScheme
+            Row(Modifier.fillMaxWidth().semantics { stateDescription = "Episode ${selected + 1} of ${episodes.size}" },
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
+                repeat(visibleDots) { dot ->
+                    val color = if (dot + offset == selected) colors.primary else colors.outlineVariant
+                    Spacer(Modifier.size(6.dp).background(color, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ListeningStatsCard(topAlbum: Album?, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val subtitle = if (topAlbum == null) "Play counts and rankings from Navidrome"
@@ -303,18 +377,25 @@ internal fun PickTile(title: String, icon: ImageVector, cover: String?, modifier
 
 @Composable
 private fun HomeActionCard(title: String, subtitle: String, cover: String?,
-    onClick: () -> Unit, onPlay: () -> Unit, playLabel: String) {
+    onClick: () -> Unit, onPlay: () -> Unit, playLabel: String,
+    modifier: Modifier = Modifier.fillMaxWidth().padding(start = ScreenSide, end = ScreenSide, top = 17.dp, bottom = 8.dp),
+    outlined: Boolean = false, fallback: ImageVector = Icons.Rounded.Shuffle) {
     val colors = MaterialTheme.colorScheme
     val ink = LocalInk.current
     Surface(
-        Modifier.fillMaxWidth().padding(start = ScreenSide, end = ScreenSide, top = 17.dp, bottom = 8.dp),
-        shape = RoundedCornerShape(17.dp), color = if (ink) colors.surface else colors.primaryContainer,
-        contentColor = if (ink) colors.onSurface else colors.onPrimaryContainer,
-        border = if (ink) BorderStroke(1.dp, colors.outline) else null,
+        modifier,
+        shape = RoundedCornerShape(17.dp),
+        color = when {
+            outlined -> Color.Transparent
+            ink -> colors.surface
+            else -> colors.primaryContainer
+        },
+        contentColor = if (ink || outlined) colors.onSurface else colors.onPrimaryContainer,
+        border = if (ink || outlined) BorderStroke(1.dp, colors.outline) else null,
     ) {
         Row(Modifier.clickable(role = Role.Button, onClick = onClick).padding(11.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Cover(cover, Modifier.size(76.dp), 320, RoundedCornerShape(10.dp), Icons.Rounded.Shuffle)
+            Cover(cover, Modifier.size(76.dp), 320, RoundedCornerShape(10.dp), fallback)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

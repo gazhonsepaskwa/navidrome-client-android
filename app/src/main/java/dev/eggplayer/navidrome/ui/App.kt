@@ -278,7 +278,7 @@ private fun LibraryApp(model: EggPlayerModel, server: Server, showPodcasts: Bool
                 if (route == null) {
                     tabState.SaveableStateProvider(displayed.tab.name) {
                         when (displayed.tab) {
-                            Tab.Home -> HomeScreen(model, api, navigate)
+                            Tab.Home -> HomeScreen(model, api, navigate, showPodcasts)
                             Tab.Search -> SearchScreen(model, api, navigate, more)
                             Tab.Library -> LibraryScreen(model, api, navigate)
                             Tab.Podcasts -> PodcastsScreen(model, server, null, navigate, requestPodcastNotifications)

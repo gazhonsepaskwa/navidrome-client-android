@@ -9,6 +9,7 @@ Egg Player is a native Android music client for Navidrome. It uses Kotlin, Jetpa
 - Use **Podcasts → Link a YouTube channel** to follow public uploads as audio episodes. A channel ID, a `/channel/…` URL, or a channel feed URL works without a key. Looking up an `@handle` uses a YouTube Data API key entered in the app. The creator’s audio RSS feed is optional and adds its episodes to the same show. Egg Player excludes Shorts and plays uploads through the standard podcast player.
 - Egg Player looks up audio streams through an Invidious resolver and plays them on demand. Change the service in **Settings → YouTube audio resolver**. The default resolver is `https://yt.chocolatemoo53.com`; it receives the video ID and returns a YouTube audio URL.
 - Egg Player checks followed feeds for new episodes in the background. **Settings → New podcast episodes** controls notifications. Android determines when background checks run.
+- **Home → Podcasts** shows the latest unfinished episode from each followed show below Library mix. Swipe between shows and use the cards to start or resume an episode.
 - Artist pages fetch concert dates and release listings from MusicBrainz, and headlines from Google News.
 - Edit your server connection and switch among Midnight, Daylight, Material You, and E‑ink in Settings. Material You uses wallpaper colors on Android 12 and later. E‑ink uses black and white controls, grayscale artwork, and less frequent playback updates.
 

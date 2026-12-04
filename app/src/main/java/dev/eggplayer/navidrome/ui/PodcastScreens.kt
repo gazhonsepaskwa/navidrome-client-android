@@ -357,10 +357,7 @@ private fun EpisodeList(model: EggPlayerModel, server: Server, cover: String?, e
             val subtitle = if (episode.youtubeAudioId == null) detail.ifEmpty { episode.artist }
                 else listOf("YouTube", detail).filter(String::isNotEmpty).joinToString(" · ")
             val current = playback.current?.id == episode.id
-            TrackRow(episode, {
-                if (!current) model.play(listOf(episode))
-                else if (!playback.playWhenReady) model.togglePlayback()
-            }, { more(episode) }, active = current, subtitle = subtitle, dimmed = played)
+            TrackRow(episode, { model.playEpisode(episode) }, { more(episode) }, active = current, subtitle = subtitle, dimmed = played)
         }
     }
 }

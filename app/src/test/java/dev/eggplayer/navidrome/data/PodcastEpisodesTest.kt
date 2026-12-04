@@ -6,6 +6,32 @@ import org.junit.Test
 
 class PodcastEpisodesTest {
     @Test
+    fun `a finished latest episode hides the show even if older episodes are unplayed`() {
+        val older = audio("rss-older", "Older episode", date = 10L)
+        val latest = audio("rss-latest", "Latest episode", date = 20L)
+
+        val episodes = latestUnfinishedEpisodes(listOf(previous(older, latest))) { if (it == latest) -1L else 0L }
+
+        assertEquals(emptyList<UnfinishedPodcastEpisode>(), episodes)
+    }
+
+    @Test
+    fun `latest playable episodes keep resume progress and are ordered by publication date`() {
+        val undated = audio("rss-undated", "First in the feed", date = 0L)
+        val anotherUndated = audio("rss-another", "Second in the feed", date = 0L)
+        val resumed = upload("abcdefghijk", "Newer show", date = 20L)
+        val legacyVideo = upload("12345678901", "Unavailable video", date = 30L)
+            .copy(youtubeAudioId = null, legacyYouTubeVideoId = "12345678901")
+        val rssShow = previous(undated, anotherUndated)
+        val youtubeShow = previous(legacyVideo, resumed).copy(url = "https://example.org/youtube")
+
+        val episodes = latestUnfinishedEpisodes(listOf(rssShow, youtubeShow)) { if (it == resumed) 25_000L else 0L }
+
+        assertEquals(listOf(UnfinishedPodcastEpisode(youtubeShow, resumed, 25_000L),
+            UnfinishedPodcastEpisode(rssShow, undated, 0L)), episodes)
+    }
+
+    @Test
     fun `adding a matching RSS episode keeps the existing YouTube playback ID`() {
         val upload = upload("abcdefghijk", "A new episode")
         val rss = audio("rss-current", "A new episode!", date = 20L)

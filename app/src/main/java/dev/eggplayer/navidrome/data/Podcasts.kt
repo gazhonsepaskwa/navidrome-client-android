@@ -5,7 +5,9 @@ import android.util.Xml
 import androidx.core.content.edit
 import dev.eggplayer.navidrome.InstalledData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -141,6 +143,27 @@ class PodcastStore(
             else linkedAudioShow(current.url, channel, current.audioFeed, current)
             save(server, updated, existingOnly = true, reportNew = true)
         }
+    }
+
+    internal suspend fun refreshFollowed(server: Server, keepRefreshing: () -> Boolean): Boolean {
+        loadShows(server)
+        var succeeded = true
+        for (batch in shows(server).value.orEmpty().chunked(4)) {
+            if (!keepRefreshing()) return false
+            val results = coroutineScope {
+                batch.map { show -> async {
+                    try {
+                        refresh(server, show)
+                        true
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        false
+                    }
+                } }.awaitAll()
+            }
+            if (results.any { !it }) succeeded = false
+        }
+        return succeeded
     }
 
     private fun refreshLock(server: Server, showId: String) = refreshLocks.getOrPut(key(server, showId)) { Mutex() }

@@ -23,10 +23,6 @@ import dev.eggplayer.navidrome.InstalledData
 import dev.eggplayer.navidrome.MainActivity
 import dev.eggplayer.navidrome.R
 import dev.eggplayer.navidrome.appGraph
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.TimeUnit
 
 internal object PodcastNotifications {
@@ -86,18 +82,8 @@ open class PodcastUpdatesWorker(context: Context, parameters: WorkerParameters) 
         val graph = applicationContext.appGraph
         val server = graph.settings.server.value ?: return Result.success()
         if (!graph.settings.preferences.value.podcastAlertsEnabled) return Result.success()
-        graph.podcasts.loadShows(server)
-        for (batch in graph.podcasts.shows(server).value.orEmpty().chunked(4)) {
-            if (graph.settings.server.value !== server || !graph.settings.preferences.value.podcastAlertsEnabled) break
-            coroutineScope {
-                batch.map { show -> async {
-                    try {
-                        graph.podcasts.refresh(server, show)
-                    } catch (failure: Exception) {
-                        if (failure is CancellationException) throw failure
-                    }
-                } }.awaitAll()
-            }
+        graph.podcasts.refreshFollowed(server) {
+            graph.settings.server.value === server && graph.settings.preferences.value.podcastAlertsEnabled
         }
         return Result.success()
     }

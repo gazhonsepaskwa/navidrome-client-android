@@ -202,6 +202,12 @@ class EggPlayerModel(app: Application) : AndroidViewModel(app), Player.Listener 
         player.play()
     }
 
+    internal fun playEpisode(episode: Track) {
+        val current = playback.value
+        if (current.current?.id != episode.id) play(listOf(episode))
+        else if (!current.playWhenReady) togglePlayback()
+    }
+
     fun enqueue(tracks: List<Track>, next: Boolean = false) {
         val currentServer = server.value ?: return
         val player = ready() ?: return
