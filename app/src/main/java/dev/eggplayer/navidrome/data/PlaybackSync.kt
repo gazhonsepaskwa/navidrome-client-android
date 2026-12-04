@@ -27,7 +27,10 @@ private data class QueueUpdate(val ids: List<String>, val index: Int, val positi
 private data class BookmarkUpdate(val id: String, val position: Long, val duration: Long, val changedAt: Long)
 private data class PendingUpdate<T>(val key: String, val raw: String, val value: T)
 
+internal enum class PlaybackSyncKind { QUEUE, BOOKMARKS }
+
 private const val ACCOUNT = "account"
+private const val KIND = "kind"
 
 internal class PlaybackSync(context: Context) {
     private val prefs = context.getSharedPreferences(InstalledData.PLAYBACK_SYNC, Context.MODE_PRIVATE)
@@ -44,53 +47,57 @@ internal class PlaybackSync(context: Context) {
 
     @Synchronized
     fun writeQueue(server: Server, ids: List<String>, index: Int, position: Long) {
-        put(server, queueKey(server), JSONObject()
+        put(server, PlaybackSyncKind.QUEUE, queueKey(server), JSONObject()
             .put("ids", JSONArray(ids)).put("index", index.coerceIn(0, (ids.size - 1).coerceAtLeast(0)))
             .put("position", position.coerceAtLeast(0L)).put("changed", System.currentTimeMillis()).toString())
     }
 
     @Synchronized
     fun writeBookmark(server: Server, track: Track, position: Long, duration: Long) {
-        put(server, bookmarkKey(server, track.id), JSONObject().put("id", track.id)
+        put(server, PlaybackSyncKind.BOOKMARKS, bookmarkKey(server, track.id), JSONObject().put("id", track.id)
             .put("position", position).put("duration", duration).put("changed", System.currentTimeMillis()).toString())
     }
 
     fun resumePending(server: Server) {
-        if (pending(server)) schedule(server)
+        for (kind in PlaybackSyncKind.entries) {
+            if (pending(server, kind)) schedule(server, kind)
+        }
     }
 
     // A running worker drains replacements. A write after it cleared its last item appends a new worker.
-    private fun put(server: Server, key: String, value: String) {
+    private fun put(server: Server, kind: PlaybackSyncKind, key: String, value: String) {
         val wasPending = prefs.contains(key)
         prefs.edit { putString(key, value) }
-        if (!wasPending) schedule(server)
+        if (!wasPending) schedule(server, kind)
     }
 
-    private fun schedule(server: Server) {
+    private fun schedule(server: Server, kind: PlaybackSyncKind) {
         val request = OneTimeWorkRequestBuilder<PlaybackSyncWorker>()
             .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
-            .setInputData(workDataOf(ACCOUNT to server.key)).build()
-        work.enqueueUniqueWork("${InstalledData.PLAYBACK_SYNC_WORK}:${server.key}", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            .setInputData(workDataOf(ACCOUNT to server.key, KIND to kind.name)).build()
+        val name = "${InstalledData.PLAYBACK_SYNC_WORK}:${server.key}:${kind.name}"
+        work.enqueueUniqueWork(name, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
-    suspend fun upload(server: Server, api: Subsonic) {
+    suspend fun uploadQueue(server: Server, api: Subsonic) {
         val queueKey = queueKey(server)
         val pending = decodeUpdate(queueKey, prefs.all[queueKey]) { json ->
             val ids = json.getJSONArray("ids").let { array -> List(array.length(), array::getString) }
             QueueUpdate(ids, json.getInt("index"), json.getLong("position"), json.getLong("changed"))
+        } ?: return
+        val local = pending.value
+        val remote = api.playQueue()
+        val client = "$CLIENT_NAME-$device"
+        val changedHere = remote.changedBy == client || remote.changedBy == "${InstalledData.OLD_QUEUE_CLIENT_PREFIX}$device"
+        if ((changedHere || remote.changedAt <= local.changedAt) &&
+            (local.ids != remote.tracks.map(Track::id) || local.index != remote.index || local.position != remote.position)) {
+            api.savePlayQueue(local.ids, local.index, local.position, client)
         }
-        if (pending != null) {
-            val local = pending.value
-            val remote = api.playQueue()
-            val client = "$CLIENT_NAME-$device"
-            val changedHere = remote.changedBy == client || remote.changedBy == "${InstalledData.OLD_QUEUE_CLIENT_PREFIX}$device"
-            if ((changedHere || remote.changedAt <= local.changedAt) &&
-                (local.ids != remote.tracks.map(Track::id) || local.index != remote.index || local.position != remote.position)) {
-                api.savePlayQueue(local.ids, local.index, local.position, client)
-            }
-            recordRemoteQueue(server)
-            finish(pending.key, pending.raw)
-        }
+        recordRemoteQueue(server)
+        finish(pending.key, pending.raw)
+    }
+
+    suspend fun uploadBookmarks(server: Server, api: Subsonic) {
         val bookmarks = prefs.all.filterKeys { it.startsWith(bookmarkPrefix(server)) }.mapNotNull { (key, raw) ->
             decodeUpdate(key, raw) { json ->
                 BookmarkUpdate(json.getString("id"), json.getLong("position"), json.getLong("duration"), json.getLong("changed"))
@@ -126,8 +133,10 @@ internal class PlaybackSync(context: Context) {
         return null
     }
 
-    fun pending(server: Server) = queuePending(server) ||
-        prefs.all.keys.any { it.startsWith(bookmarkPrefix(server)) }
+    fun pending(server: Server, kind: PlaybackSyncKind) = when (kind) {
+        PlaybackSyncKind.QUEUE -> queuePending(server)
+        PlaybackSyncKind.BOOKMARKS -> prefs.all.keys.any { it.startsWith(bookmarkPrefix(server)) }
+    }
 
     @Synchronized
     private fun finish(key: String, raw: Any) {
@@ -144,12 +153,23 @@ open class PlaybackSyncWorker(context: Context, parameters: WorkerParameters) : 
         val key = inputData.getString(ACCOUNT) ?: return Result.failure()
         val graph = applicationContext.appGraph
         val server = graph.settings.server.value?.takeIf { it.key == key } ?: return Result.success()
+        val name = inputData.getString(KIND)
+        if (name == null) {
+            // Work scheduled before the split has only an account. Hand off its pending records.
+            graph.playbackSync.resumePending(server)
+            return Result.success()
+        }
+        val kind = PlaybackSyncKind.entries.find { it.name == name } ?: return Result.failure()
         return try {
-            while (graph.settings.server.value === server && graph.playbackSync.pending(server)) {
-                graph.playbackSync.upload(server, graph.api(server))
+            val api = graph.api(server)
+            while (graph.settings.server.value === server && graph.playbackSync.pending(server, kind)) {
+                when (kind) {
+                    PlaybackSyncKind.QUEUE -> graph.playbackSync.uploadQueue(server, api)
+                    PlaybackSyncKind.BOOKMARKS -> graph.playbackSync.uploadBookmarks(server, api)
+                }
             }
             if (graph.settings.server.value?.key != key) Result.success()
-            else if (graph.playbackSync.pending(server)) Result.retry() else {
+            else if (graph.playbackSync.pending(server, kind)) Result.retry() else {
                 graph.refreshSharedQueue.tryEmit(Unit)
                 Result.success()
             }
